@@ -38,6 +38,7 @@ configuration files:
 - [Kasm](kasm.md)
 - [KeyCloak](keycloak.md)
 - [Kimai](kimai.yaml)
+- [LemonLDAP:NG](lemonldap-ng.md)
 - [LibreNMS](librenms.md)
 - [Maddy](maddy.md)
 - [Mailcow](mailcow.md)
