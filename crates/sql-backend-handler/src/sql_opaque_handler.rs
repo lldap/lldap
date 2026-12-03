@@ -10,7 +10,7 @@ use lldap_domain_model::{
     model::{self, UserColumn},
 };
 use lldap_opaque_handler::{OpaqueHandler, ValidationResults, login, registration};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect};
 use secstr::SecUtf8;
 use tracing::{debug, info, instrument, warn};
 
@@ -249,6 +249,17 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let password_file =
             opaque::server::registration::get_password_file(request.registration_upload);
         let now = chrono::Utc::now().naive_utc();
+        let password_snapshot_matches = match self.sql_pool.get_database_backend() {
+            // SQLite stores timestamps as text, with potentially different fractional formatting.
+            DbBackend::Sqlite => sea_orm::sea_query::Expr::cust_with_values(
+                "strftime('%Y-%m-%d %H:%M:%f', password_modified_date) = strftime('%Y-%m-%d %H:%M:%f', ?)",
+                [password_modified_at_snapshot.naive_utc()],
+            ),
+            _ => ColumnTrait::eq(
+                &UserColumn::PasswordModifiedDate,
+                password_modified_at_snapshot.naive_utc(),
+            ),
+        };
         let update_result = model::User::update_many()
             .col_expr(
                 UserColumn::PasswordHash,
@@ -263,10 +274,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
                 sea_orm::sea_query::Expr::value(now),
             )
             .filter(ColumnTrait::eq(&UserColumn::UserId, username.clone()))
-            .filter(ColumnTrait::eq(
-                &UserColumn::PasswordModifiedDate,
-                password_modified_at_snapshot.naive_utc(),
-            ))
+            .filter(password_snapshot_matches)
             .exec(&self.sql_pool)
             .await?;
         assert!(
@@ -522,6 +530,74 @@ mod tests {
             .await
             .unwrap();
         attempt_login(&handler, "bob", "bob00").await.unwrap();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_registration_finish_accepts_migrated_sqlite_timestamps() -> Result<()> {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool.clone());
+        for (username, timestamp) in [
+            ("bob", "2020-01-01 00:00:00.120000"),
+            ("john", "2020-01-01 00:00:00.000000"),
+        ] {
+            insert_user_no_password(&handler, username).await;
+            sql_pool
+                .execute(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "UPDATE users SET password_modified_date = ? WHERE user_id = ?",
+                    [timestamp.into(), username.into()],
+                ))
+                .await?;
+            let finish_request = start_registration_transaction(
+                &handler,
+                username,
+                "new_password",
+                &self_credentials(username),
+            )
+            .await?;
+            handler
+                .registration_finish(finish_request, &self_credentials(username))
+                .await?;
+            attempt_login(&handler, username, "new_password").await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_registration_finish_rejects_sqlite_timestamp_changed_by_millisecond() -> Result<()>
+    {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool.clone());
+        insert_user_no_password(&handler, "bob").await;
+        sql_pool
+            .execute(Statement::from_string(
+                DbBackend::Sqlite,
+                "UPDATE users SET password_modified_date = '2020-01-01 00:00:00.120000' WHERE user_id = 'bob'",
+            ))
+            .await?;
+        let finish_request = start_registration_transaction(
+            &handler,
+            "bob",
+            "new_password",
+            &self_credentials("bob"),
+        )
+        .await?;
+        sql_pool
+            .execute(Statement::from_string(
+                DbBackend::Sqlite,
+                "UPDATE users SET password_modified_date = '2020-01-01 00:00:00.121000' WHERE user_id = 'bob'",
+            ))
+            .await?;
+        let err = handler
+            .registration_finish(finish_request, &self_credentials("bob"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DomainError::AuthenticationError(_)));
         Ok(())
     }
 
