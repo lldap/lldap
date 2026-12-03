@@ -70,6 +70,7 @@ pub mod registration {
     #[derive(Serialize, Deserialize, Clone)]
     pub struct ServerData {
         pub username: UserId,
+        pub initiator: UserId,
     }
 
     #[derive(Serialize, Deserialize, Clone)]
