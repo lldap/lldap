@@ -64,6 +64,7 @@ pub(crate) async fn do_bind(
 
 pub(crate) async fn change_password<B: OpaqueHandler>(
     backend_handler: &B,
+    credentials: &ValidationResults,
     user: UserId,
     password: &[u8],
 ) -> Result<()> {
@@ -75,7 +76,7 @@ pub(crate) async fn change_password<B: OpaqueHandler>(
         username: user.clone(),
         registration_start_request: registration_start_request.message,
     };
-    let registration_start_response = backend_handler.registration_start(req).await?;
+    let registration_start_response = backend_handler.registration_start(req, credentials).await?;
     let registration_finish = opaque::client::registration::finish_registration(
         registration_start_request.state,
         registration_start_response.registration_response,
@@ -85,7 +86,9 @@ pub(crate) async fn change_password<B: OpaqueHandler>(
         server_data: registration_start_response.server_data,
         registration_upload: registration_finish.message,
     };
-    backend_handler.registration_finish(req).await?;
+    backend_handler
+        .registration_finish(req, credentials)
+        .await?;
     Ok(())
 }
 
@@ -131,7 +134,7 @@ pub(crate) async fn do_password_modification<Handler: BackendHandler>(
                             ),
                         })
                     } else if let Err(e) =
-                        change_password(opaque_handler, uid, password.as_bytes()).await
+                        change_password(opaque_handler, credentials, uid, password.as_bytes()).await
                     {
                         Err(LdapError {
                             code: LdapResultCode::Other,
@@ -212,15 +215,17 @@ pub mod tests {
             &request.username,
         )
         .unwrap();
-        mock.expect_registration_start().times(1).return_once(|_| {
-            Ok(registration::ServerRegistrationStartResponse {
-                server_data: "".to_string(),
-                registration_response: start_response.message,
-            })
-        });
+        mock.expect_registration_start()
+            .times(1)
+            .return_once(|_, _| {
+                Ok(registration::ServerRegistrationStartResponse {
+                    server_data: "".to_string(),
+                    registration_response: start_response.message,
+                })
+            });
         mock.expect_registration_finish()
             .times(1)
-            .return_once(|_| Ok(()));
+            .return_once(|_, _| Ok(()));
     }
 
     #[tokio::test]
@@ -389,15 +394,17 @@ pub mod tests {
             &request.username,
         )
         .unwrap();
-        mock.expect_registration_start().times(1).return_once(|_| {
-            Ok(registration::ServerRegistrationStartResponse {
-                server_data: "".to_string(),
-                registration_response: start_response.message,
-            })
-        });
+        mock.expect_registration_start()
+            .times(1)
+            .return_once(|_, _| {
+                Ok(registration::ServerRegistrationStartResponse {
+                    server_data: "".to_string(),
+                    registration_response: start_response.message,
+                })
+            });
         mock.expect_registration_finish()
             .times(1)
-            .return_once(|_| Ok(()));
+            .return_once(|_, _| Ok(()));
         let mut ldap_handler = setup_bound_admin_handler(mock).await;
         let request = LdapOp::ModifyRequest(LdapModifyRequest {
             dn: "uid=bob,ou=people,dc=example,dc=com".to_string(),
@@ -439,15 +446,17 @@ pub mod tests {
             &request.username,
         )
         .unwrap();
-        mock.expect_registration_start().times(1).return_once(|_| {
-            Ok(registration::ServerRegistrationStartResponse {
-                server_data: "".to_string(),
-                registration_response: start_response.message,
-            })
-        });
+        mock.expect_registration_start()
+            .times(1)
+            .return_once(|_, _| {
+                Ok(registration::ServerRegistrationStartResponse {
+                    server_data: "".to_string(),
+                    registration_response: start_response.message,
+                })
+            });
         mock.expect_registration_finish()
             .times(1)
-            .return_once(|_| Ok(()));
+            .return_once(|_, _| Ok(()));
         let mut ldap_handler = setup_bound_password_manager_handler(mock).await;
         let request = LdapOp::ExtendedRequest(
             LdapPasswordModifyRequest {

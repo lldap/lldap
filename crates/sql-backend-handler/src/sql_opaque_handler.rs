@@ -1,6 +1,7 @@
 use crate::SqlBackendHandler;
 use async_trait::async_trait;
 use base64::Engine;
+use lldap_access_control::can_change_password;
 use lldap_auth::opaque;
 use lldap_domain::types::UserId;
 use lldap_domain_handlers::handler::{BindRequest, LoginHandler};
@@ -8,7 +9,7 @@ use lldap_domain_model::{
     error::{DomainError, Result},
     model::{self, UserColumn},
 };
-use lldap_opaque_handler::{OpaqueHandler, login, registration};
+use lldap_opaque_handler::{OpaqueHandler, ValidationResults, login, registration};
 use sea_orm::{ActiveModelTrait, ActiveValue, EntityTrait, QuerySelect};
 use secstr::SecUtf8;
 use tracing::{debug, info, instrument, warn};
@@ -165,8 +166,8 @@ impl OpaqueHandler for SqlOpaqueHandler {
     async fn registration_start(
         &self,
         request: registration::ClientRegistrationStartRequest,
+        validation_results: &ValidationResults,
     ) -> Result<registration::ServerRegistrationStartResponse> {
-        // Generate the server-side key and derive the data to send back.
         let start_response = opaque::server::registration::start_registration(
             &self.opaque_setup,
             request.registration_start_request,
@@ -175,6 +176,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let secret_key = self.get_orion_secret_key()?;
         let server_data = registration::ServerData {
             username: request.username,
+            initiator: validation_results.user.clone(),
         };
         let encrypted_state = orion::aead::seal(&secret_key, &bincode::serialize(&server_data)?)?;
         Ok(registration::ServerRegistrationStartResponse {
@@ -187,16 +189,28 @@ impl OpaqueHandler for SqlOpaqueHandler {
     async fn registration_finish(
         &self,
         request: registration::ClientRegistrationFinishRequest,
+        validation_results: &ValidationResults,
     ) -> Result<()> {
         let secret_key = self.get_orion_secret_key()?;
-        let registration::ServerData { username } = bincode::deserialize(&orion::aead::open(
+        let registration::ServerData {
+            username,
+            initiator,
+        } = bincode::deserialize(&orion::aead::open(
             &secret_key,
             &base64::engine::general_purpose::STANDARD.decode(&request.server_data)?,
         )?)?;
-
+        if validation_results.user != initiator {
+            return Err(DomainError::AuthenticationError(
+                "The registration request was started by another user".to_string(),
+            ));
+        }
+        if !can_change_password(self, validation_results, &username).await? {
+            return Err(DomainError::AuthenticationError(
+                "Not authorized to change the user's password".to_string(),
+            ));
+        }
         let password_file =
             opaque::server::registration::get_password_file(request.registration_upload);
-        // Set the user password to the new password.
         let now = chrono::Utc::now().naive_utc();
         let user_update = model::users::ActiveModel {
             user_id: ActiveValue::Set(username.clone()),
@@ -215,6 +229,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
 #[instrument(skip_all, level = "debug", err, fields(username = %username.as_str()))]
 pub async fn register_password(
     opaque_handler: &SqlOpaqueHandler,
+    validation_results: &ValidationResults,
     username: UserId,
     password: &SecUtf8,
 ) -> Result<()> {
@@ -223,10 +238,13 @@ pub async fn register_password(
     let registration_start =
         opaque::client::registration::start_registration(password.unsecure().as_bytes(), &mut rng)?;
     let start_response = opaque_handler
-        .registration_start(ClientRegistrationStartRequest {
-            username,
-            registration_start_request: registration_start.message,
-        })
+        .registration_start(
+            ClientRegistrationStartRequest {
+                username,
+                registration_start_request: registration_start.message,
+            },
+            validation_results,
+        )
         .await?;
     let registration_finish = opaque::client::registration::finish_registration(
         registration_start.state,
@@ -234,10 +252,13 @@ pub async fn register_password(
         &mut rng,
     )?;
     opaque_handler
-        .registration_finish(ClientRegistrationFinishRequest {
-            server_data: start_response.server_data,
-            registration_upload: registration_finish.message,
-        })
+        .registration_finish(
+            ClientRegistrationFinishRequest {
+                server_data: start_response.server_data,
+                registration_upload: registration_finish.message,
+            },
+            validation_results,
+        )
         .await
 }
 
@@ -249,6 +270,50 @@ mod tests {
     use crate::sql_backend_handler::tests::{
         get_initialized_db, insert_user, insert_user_no_password,
     };
+    use lldap_auth::access_control::Permission;
+
+    fn self_credentials(username: &str) -> ValidationResults {
+        ValidationResults {
+            user: UserId::new(username),
+            permission: Permission::Regular,
+        }
+    }
+
+    fn admin_credentials() -> ValidationResults {
+        ValidationResults {
+            user: UserId::new("admin"),
+            permission: Permission::Admin,
+        }
+    }
+
+    async fn start_registration_transaction(
+        handler: &SqlBackendHandler,
+        username: &str,
+        password: &str,
+        validation_results: &ValidationResults,
+    ) -> Result<registration::ClientRegistrationFinishRequest> {
+        let mut rng = rand::rngs::OsRng;
+        let registration_start =
+            opaque::client::registration::start_registration(password.as_bytes(), &mut rng)?;
+        let start_response = handler
+            .registration_start(
+                registration::ClientRegistrationStartRequest {
+                    username: UserId::new(username),
+                    registration_start_request: registration_start.message,
+                },
+                validation_results,
+            )
+            .await?;
+        let registration_finish = opaque::client::registration::finish_registration(
+            registration_start.state,
+            start_response.registration_response,
+            &mut rng,
+        )?;
+        Ok(registration::ClientRegistrationFinishRequest {
+            server_data: start_response.server_data,
+            registration_upload: registration_finish.message,
+        })
+    }
 
     async fn attempt_login(
         opaque_handler: &SqlOpaqueHandler,
@@ -289,6 +354,7 @@ mod tests {
             .unwrap_err();
         register_password(
             &backend_handler,
+            &admin_credentials(),
             UserId::new("bob"),
             &secstr::SecUtf8::from("bob00"),
         )
@@ -327,6 +393,66 @@ mod tests {
             })
             .await
             .unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn test_registration_finish_requires_matching_credentials() -> Result<()> {
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool);
+        insert_user_no_password(&handler, "bob").await;
+
+        let finish_request =
+            start_registration_transaction(&handler, "bob", "bob00", &self_credentials("bob"))
+                .await?;
+        let err = handler
+            .registration_finish(finish_request.clone(), &self_credentials("john"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DomainError::AuthenticationError(_)));
+        handler
+            .registration_finish(finish_request, &self_credentials("bob"))
+            .await
+            .unwrap();
+        attempt_login(&handler, "bob", "bob00").await.unwrap();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_registration_finish_admin_cannot_finish_user_transaction() -> Result<()> {
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool);
+        insert_user_no_password(&handler, "bob").await;
+
+        let finish_request =
+            start_registration_transaction(&handler, "bob", "bob00", &self_credentials("bob"))
+                .await?;
+        let err = handler
+            .registration_finish(finish_request.clone(), &admin_credentials())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DomainError::AuthenticationError(_)));
+        handler
+            .registration_finish(finish_request, &self_credentials("bob"))
+            .await
+            .unwrap();
+        attempt_login(&handler, "bob", "bob00").await.unwrap();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_registration_finish_admin_can_change_other_users() -> Result<()> {
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool);
+        insert_user_no_password(&handler, "bob").await;
+
+        let finish_request =
+            start_registration_transaction(&handler, "bob", "bob00", &admin_credentials()).await?;
+        handler
+            .registration_finish(finish_request, &admin_credentials())
+            .await
+            .unwrap();
+        attempt_login(&handler, "bob", "bob00").await.unwrap();
+        Ok(())
     }
 
     #[tokio::test]
