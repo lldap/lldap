@@ -10,7 +10,7 @@ use lldap_domain_model::{
     model::{self, UserColumn},
 };
 use lldap_opaque_handler::{OpaqueHandler, ValidationResults, login, registration};
-use sea_orm::{ActiveModelTrait, ActiveValue, EntityTrait, QuerySelect};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use secstr::SecUtf8;
 use tracing::{debug, info, instrument, warn};
 
@@ -60,6 +60,20 @@ impl SqlBackendHandler {
             .one(&self.sql_pool)
             .await?
             .and_then(|u| u.0))
+    }
+
+    #[instrument(skip(self, user_id), level = "debug", err)]
+    async fn get_password_modified_date_for_user(
+        &self,
+        user_id: UserId,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        Ok(model::User::find_by_id(user_id)
+            .select_only()
+            .column(UserColumn::PasswordModifiedDate)
+            .into_tuple::<(Option<chrono::NaiveDateTime>,)>()
+            .one(&self.sql_pool)
+            .await?
+            .and_then(|u| u.0.map(|date| date.and_utc())))
     }
 }
 
@@ -168,6 +182,12 @@ impl OpaqueHandler for SqlOpaqueHandler {
         request: registration::ClientRegistrationStartRequest,
         validation_results: &ValidationResults,
     ) -> Result<registration::ServerRegistrationStartResponse> {
+        let password_modified_at_snapshot = self
+            .get_password_modified_date_for_user(request.username.clone())
+            .await?
+            .ok_or_else(|| {
+                DomainError::EntityNotFound(format!("User not found: {}", &request.username))
+            })?;
         let start_response = opaque::server::registration::start_registration(
             &self.opaque_setup,
             request.registration_start_request,
@@ -177,6 +197,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let server_data = registration::ServerData {
             username: request.username,
             initiator: validation_results.user.clone(),
+            password_modified_at_snapshot,
         };
         let encrypted_state = orion::aead::seal(&secret_key, &bincode::serialize(&server_data)?)?;
         Ok(registration::ServerRegistrationStartResponse {
@@ -195,6 +216,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let registration::ServerData {
             username,
             initiator,
+            password_modified_at_snapshot,
         } = bincode::deserialize(&orion::aead::open(
             &secret_key,
             &base64::engine::general_purpose::STANDARD.decode(&request.server_data)?,
@@ -212,14 +234,46 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let password_file =
             opaque::server::registration::get_password_file(request.registration_upload);
         let now = chrono::Utc::now().naive_utc();
-        let user_update = model::users::ActiveModel {
-            user_id: ActiveValue::Set(username.clone()),
-            password_hash: ActiveValue::Set(Some(password_file.serialize())),
-            password_modified_date: ActiveValue::Set(now),
-            modified_date: ActiveValue::Set(now),
-            ..Default::default()
-        };
-        user_update.update(&self.sql_pool).await?;
+        let update_result = model::User::update_many()
+            .col_expr(
+                UserColumn::PasswordHash,
+                sea_orm::sea_query::Expr::value(password_file.serialize()),
+            )
+            .col_expr(
+                UserColumn::PasswordModifiedDate,
+                sea_orm::sea_query::Expr::value(now),
+            )
+            .col_expr(
+                UserColumn::ModifiedDate,
+                sea_orm::sea_query::Expr::value(now),
+            )
+            .filter(ColumnTrait::eq(&UserColumn::UserId, username.clone()))
+            .filter(ColumnTrait::eq(
+                &UserColumn::PasswordModifiedDate,
+                password_modified_at_snapshot.naive_utc(),
+            ))
+            .exec(&self.sql_pool)
+            .await?;
+        assert!(
+            update_result.rows_affected <= 1,
+            "Password update affected more than one user"
+        );
+        if update_result.rows_affected == 0 {
+            if self
+                .get_password_modified_date_for_user(username.clone())
+                .await?
+                .is_none()
+            {
+                return Err(DomainError::EntityNotFound(format!(
+                    "User not found: {}",
+                    &username
+                )));
+            }
+            return Err(DomainError::AuthenticationError(
+                "The password was changed since the registration was started; restart the password change"
+                    .to_string(),
+            ));
+        }
         info!(r#"Successfully (re)set password for "{}""#, &username);
         Ok(())
     }
@@ -452,6 +506,85 @@ mod tests {
             .await
             .unwrap();
         attempt_login(&handler, "bob", "bob00").await.unwrap();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_registration_finish_replay_rejected() -> Result<()> {
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool);
+        insert_user_no_password(&handler, "bob").await;
+
+        let finish_request =
+            start_registration_transaction(&handler, "bob", "bob00", &self_credentials("bob"))
+                .await?;
+        handler
+            .registration_finish(finish_request.clone(), &self_credentials("bob"))
+            .await
+            .unwrap();
+        let err = handler
+            .registration_finish(finish_request, &self_credentials("bob"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DomainError::AuthenticationError(_)));
+        attempt_login(&handler, "bob", "bob00").await.unwrap();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_registration_finish_rejected_after_password_change() -> Result<()> {
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool);
+        insert_user_no_password(&handler, "bob").await;
+
+        let finish_request = start_registration_transaction(
+            &handler,
+            "bob",
+            "staged_password",
+            &self_credentials("bob"),
+        )
+        .await?;
+        register_password(
+            &handler,
+            &admin_credentials(),
+            UserId::new("bob"),
+            &secstr::SecUtf8::from("recovery_password"),
+        )
+        .await
+        .unwrap();
+        let err = handler
+            .registration_finish(finish_request, &self_credentials("bob"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DomainError::AuthenticationError(_)));
+        attempt_login(&handler, "bob", "recovery_password")
+            .await
+            .unwrap();
+        attempt_login(&handler, "bob", "staged_password")
+            .await
+            .unwrap_err();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_registration_start_requires_existing_user() -> Result<()> {
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool);
+        let mut rng = rand::rngs::OsRng;
+        let registration_start =
+            opaque::client::registration::start_registration("bob00".as_bytes(), &mut rng)?;
+        let err = handler
+            .registration_start(
+                registration::ClientRegistrationStartRequest {
+                    username: UserId::new("ghost"),
+                    registration_start_request: registration_start.message,
+                },
+                &self_credentials("ghost"),
+            )
+            .await
+            .err()
+            .expect("registration should fail for a nonexistent user");
+        assert!(matches!(err, DomainError::EntityNotFound(_)));
         Ok(())
     }
 

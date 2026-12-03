@@ -71,6 +71,7 @@ pub mod registration {
     pub struct ServerData {
         pub username: UserId,
         pub initiator: UserId,
+        pub password_modified_at_snapshot: DateTime<Utc>,
     }
 
     #[derive(Serialize, Deserialize, Clone)]
