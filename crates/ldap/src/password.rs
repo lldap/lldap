@@ -9,7 +9,7 @@ use anyhow::Result;
 use ldap3_proto::proto::{
     LdapBindCred, LdapBindRequest, LdapOp, LdapPasswordModifyRequest, LdapResultCode,
 };
-use lldap_access_control::{AccessControlledBackendHandler, UserReadableBackendHandler};
+use lldap_access_control::{AccessControlledBackendHandler, can_change_password};
 use lldap_auth::access_control::ValidationResults;
 use lldap_domain::types::UserId;
 use lldap_domain_handlers::handler::{BackendHandler, BindRequest, LoginHandler};
@@ -104,7 +104,7 @@ pub(crate) async fn do_password_modification<Handler: BackendHandler>(
                 &ldap_info.base_dn_str,
             ) {
                 Ok(uid) => {
-                    let user_is_admin = backend_handler
+                    let readable_handler = backend_handler
                         .get_readable_handler(credentials, &uid)
                         .ok_or_else(|| LdapError {
                             code: LdapResultCode::InsufficentAccessRights,
@@ -112,18 +112,17 @@ pub(crate) async fn do_password_modification<Handler: BackendHandler>(
                                 "User `{}` cannot modify the password of user `{}`",
                                 &credentials.user, &uid
                             ),
-                        })?
-                        .get_user_groups(&uid)
-                        .await
-                        .map_err(|e| LdapError {
-                            code: LdapResultCode::OperationsError,
-                            message: format!(
-                                "Internal error while requesting user's groups: {e:#?}"
-                            ),
-                        })?
-                        .iter()
-                        .any(|g| g.display_name == "lldap_admin".into());
-                    if !credentials.can_change_password(&uid, user_is_admin) {
+                        })?;
+                    let can_change_password =
+                        can_change_password(readable_handler, credentials, &uid)
+                            .await
+                            .map_err(|e| LdapError {
+                                code: LdapResultCode::OperationsError,
+                                message: format!(
+                                    "Internal error while requesting user's groups: {e:#?}"
+                                ),
+                            })?;
+                    if !can_change_password {
                         Err(LdapError {
                             code: LdapResultCode::InsufficentAccessRights,
                             message: format!(

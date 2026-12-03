@@ -28,6 +28,19 @@ pub trait UserReadableBackendHandler: ReadSchemaBackendHandler {
     async fn get_schema(&self) -> Result<PublicSchema>;
 }
 
+pub async fn can_change_password(
+    handler: &impl UserReadableBackendHandler,
+    validation_result: &ValidationResults,
+    user_id: &UserId,
+) -> Result<bool> {
+    let target_is_admin = handler
+        .get_user_groups(user_id)
+        .await?
+        .iter()
+        .any(|g| g.display_name == "lldap_admin".into());
+    Ok(validation_result.can_change_password(user_id, target_is_admin))
+}
+
 #[async_trait]
 pub trait ReadonlyBackendHandler: UserReadableBackendHandler {
     async fn list_users(

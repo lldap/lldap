@@ -16,7 +16,9 @@ use futures::future::{Ready, ok};
 use futures_util::FutureExt;
 use hmac::Hmac;
 use jwt::{SignWithKey, VerifyWithKey};
-use lldap_access_control::{ReadonlyBackendHandler, UserReadableBackendHandler};
+use lldap_access_control::{
+    ReadonlyBackendHandler, UserReadableBackendHandler, can_change_password,
+};
 use lldap_auth::{
     JWTClaims, access_control::ValidationResults, login, password_reset, registration,
 };
@@ -480,13 +482,7 @@ where
         .map_err(|e| TcpError::BadRequest(format!("{e:#?}")))?
         .into_inner();
     let user_id = &registration_start_request.username;
-    let user_is_admin = data
-        .get_readonly_handler()
-        .get_user_groups(user_id)
-        .await?
-        .iter()
-        .any(|g| g.display_name == "lldap_admin".into());
-    if !validation_result.can_change_password(user_id, user_is_admin) {
+    if !can_change_password(data.get_readonly_handler(), &validation_result, user_id).await? {
         return Err(TcpError::UnauthorizedError(
             "Not authorized to change the user's password".to_string(),
         ));
