@@ -77,6 +77,14 @@ impl SqlBackendHandler {
     }
 }
 
+/// How long a registration transaction (start -> finish) stays usable after it was
+/// started. After that, the client has to restart the password change.
+const REGISTRATION_TRANSACTION_TTL: chrono::Duration = chrono::Duration::seconds(30);
+
+fn registration_transaction_expiry() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now() + REGISTRATION_TRANSACTION_TTL
+}
+
 #[async_trait]
 impl LoginHandler for SqlBackendHandler {
     #[instrument(skip_all, level = "debug", err)]
@@ -197,6 +205,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let server_data = registration::ServerData {
             username: request.username,
             initiator: validation_results.user.clone(),
+            expires_at: registration_transaction_expiry(),
             password_modified_at_snapshot,
         };
         let encrypted_state = orion::aead::seal(&secret_key, &bincode::serialize(&server_data)?)?;
@@ -216,11 +225,17 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let registration::ServerData {
             username,
             initiator,
+            expires_at,
             password_modified_at_snapshot,
         } = bincode::deserialize(&orion::aead::open(
             &secret_key,
             &base64::engine::general_purpose::STANDARD.decode(&request.server_data)?,
         )?)?;
+        if chrono::Utc::now() >= expires_at {
+            return Err(DomainError::AuthenticationError(
+                "Registration request expired; restart the password change".to_string(),
+            ));
+        }
         if validation_results.user != initiator {
             return Err(DomainError::AuthenticationError(
                 "The registration request was started by another user".to_string(),
@@ -324,6 +339,7 @@ mod tests {
     use crate::sql_backend_handler::tests::{
         get_initialized_db, insert_user, insert_user_no_password,
     };
+    use chrono::TimeZone;
     use lldap_auth::access_control::Permission;
 
     fn self_credentials(username: &str) -> ValidationResults {
@@ -563,6 +579,37 @@ mod tests {
         attempt_login(&handler, "bob", "staged_password")
             .await
             .unwrap_err();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_registration_finish_expired_rejected() -> Result<()> {
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool);
+        insert_user_no_password(&handler, "bob").await;
+
+        let finish_request =
+            start_registration_transaction(&handler, "bob", "bob00", &self_credentials("bob"))
+                .await?;
+        let secret_key =
+            orion::aead::SecretKey::from_slice(handler.opaque_setup.keypair().private())?;
+        let server_data = registration::ServerData {
+            username: UserId::new("bob"),
+            initiator: UserId::new("bob"),
+            expires_at: chrono::Utc.timestamp_opt(0, 0).unwrap(),
+            password_modified_at_snapshot: chrono::Utc.timestamp_opt(0, 0).unwrap(),
+        };
+        let encrypted_state = orion::aead::seal(&secret_key, &bincode::serialize(&server_data)?)?;
+        let expired_request = registration::ClientRegistrationFinishRequest {
+            server_data: base64::engine::general_purpose::STANDARD.encode(encrypted_state),
+            registration_upload: finish_request.registration_upload,
+        };
+        let err = handler
+            .registration_finish(expired_request, &self_credentials("bob"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DomainError::AuthenticationError(_)));
+        attempt_login(&handler, "bob", "bob00").await.unwrap_err();
         Ok(())
     }
 
