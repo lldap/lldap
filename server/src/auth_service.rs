@@ -6,7 +6,7 @@ use actix_web::{
     HttpRequest, HttpResponse,
     cookie::{Cookie, SameSite},
     dev::{Service, ServiceRequest, ServiceResponse, Transform},
-    error::{ErrorBadRequest, ErrorUnauthorized},
+    error::{ErrorBadRequest, ErrorInternalServerError, ErrorUnauthorized},
     web,
 };
 use actix_web_httpauth::extractors::bearer::BearerAuth;
@@ -22,7 +22,7 @@ use lldap_access_control::{
 use lldap_auth::{
     JWTClaims, access_control::ValidationResults, login, password_reset, registration,
 };
-use lldap_domain::types::{GroupDetails, GroupName, UserId};
+use lldap_domain::types::{GroupDetails, UserId};
 use lldap_domain_handlers::handler::{
     BackendHandler, BindRequest, LoginHandler, UserRequestFilter,
 };
@@ -466,11 +466,14 @@ where
 {
     use actix_web::FromRequest;
     let inner_payload = &mut payload.into_inner();
-    let validation_result = BearerAuth::from_request(&request, inner_payload)
+    let bearer = BearerAuth::from_request(&request, inner_payload)
         .await
-        .ok()
-        .and_then(|bearer| check_if_token_is_valid(&data, bearer.token()).ok())
-        .ok_or_else(|| {
+        .map_err(|_| {
+            TcpError::UnauthorizedError("Not authorized to change the user's password".to_string())
+        })?;
+    let validation_result = check_if_token_is_valid(&data, bearer.token())
+        .await
+        .map_err(|_| {
             TcpError::UnauthorizedError("Not authorized to change the user's password".to_string())
         })?;
     let registration_start_request =
@@ -518,11 +521,14 @@ where
 {
     use actix_web::FromRequest;
     let inner_payload = &mut payload.into_inner();
-    let validation_result = BearerAuth::from_request(&request, inner_payload)
+    let bearer = BearerAuth::from_request(&request, inner_payload)
         .await
-        .ok()
-        .and_then(|bearer| check_if_token_is_valid(&data, bearer.token()).ok())
-        .ok_or_else(|| {
+        .map_err(|_| {
+            TcpError::UnauthorizedError("Not authorized to change the user's password".to_string())
+        })?;
+    let validation_result = check_if_token_is_valid(&data, bearer.token())
+        .await
+        .map_err(|_| {
             TcpError::UnauthorizedError("Not authorized to change the user's password".to_string())
         })?;
     let finish_request = web::Json::<registration::ClientRegistrationFinishRequest>::from_request(
@@ -608,7 +614,7 @@ where
 }
 
 #[instrument(skip_all, level = "debug", err, ret)]
-pub(crate) fn check_if_token_is_valid<Backend: BackendHandler>(
+pub(crate) async fn check_if_token_is_valid<Backend: BackendHandler>(
     state: &AppState<Backend>,
     token_str: &str,
 ) -> Result<ValidationResults, actix_web::Error> {
@@ -627,13 +633,18 @@ pub(crate) fn check_if_token_is_valid<Backend: BackendHandler>(
     if state.jwt_blacklist.read().unwrap().contains(&jwt_hash) {
         return Err(ErrorUnauthorized("JWT was logged out"));
     }
+    let user = UserId::new(&token.claims().user);
+    let current_groups = state
+        .get_readonly_handler()
+        .get_user_groups(&user)
+        .await
+        .map_err(ErrorInternalServerError)?;
     Ok(state.backend_handler.get_permissions_from_groups(
-        UserId::new(&token.claims().user),
-        token
-            .claims()
-            .groups
+        user,
+        current_groups
             .iter()
-            .map(|s| GroupName::from(s.as_str())),
+            .filter(|group| token.claims().groups.contains(group.display_name.as_str()))
+            .map(|group| &group.display_name),
     ))
 }
 
@@ -685,8 +696,8 @@ mod tests {
     use actix_web::{App, http::StatusCode, test as actix_test, web};
     use hmac::Mac;
     use lldap_access_control::AccessControlledBackendHandler;
-    use lldap_domain::requests::CreateUserRequest;
-    use lldap_domain_handlers::handler::UserBackendHandler;
+    use lldap_domain::requests::{CreateGroupRequest, CreateUserRequest};
+    use lldap_domain_handlers::handler::{GroupBackendHandler, UserBackendHandler};
     use lldap_opaque_handler::OpaqueHandler;
     use lldap_sql_backend_handler::{SqlBackendHandler, test_utils::get_initialized_db};
     use std::path::PathBuf;
@@ -785,6 +796,45 @@ mod tests {
                 .set_json(finish_request),
             None => request.set_json(finish_request),
         }
+    }
+
+    #[actix_web::test]
+    async fn test_token_permissions_follow_current_groups_without_granting_new_privileges() {
+        let (handler, jwt_key, state) = setup_backend().await;
+        insert_user(&handler, "bob").await;
+        let user = UserId::new("bob");
+        let group = handler
+            .create_group(CreateGroupRequest {
+                display_name: "lldap_admin".into(),
+                attributes: vec![],
+            })
+            .await
+            .unwrap();
+        let restricted_token = mint_jwt(&handler, &jwt_key, "bob").await;
+        handler.add_user_to_group(&user, group).await.unwrap();
+        assert!(
+            !check_if_token_is_valid(&state, &restricted_token)
+                .await
+                .unwrap()
+                .is_admin()
+        );
+        let groups = UserBackendHandler::get_user_groups(&handler, &user)
+            .await
+            .unwrap();
+        let admin_token = create_jwt(&handler, &jwt_key, &user, groups).await;
+        assert!(
+            check_if_token_is_valid(&state, admin_token.as_str())
+                .await
+                .unwrap()
+                .is_admin()
+        );
+        handler.remove_user_from_group(&user, group).await.unwrap();
+        assert!(
+            !check_if_token_is_valid(&state, admin_token.as_str())
+                .await
+                .unwrap()
+                .is_admin()
+        );
     }
 
     #[actix_web::test]
