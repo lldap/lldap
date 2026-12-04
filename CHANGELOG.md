@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+ - JWT permissions now reflect current group membership. Resetting a forgotten
+   password invalidates the affected user's sessions; changing a password
+   invalidates pending reset links.
  - OPAQUE registration finish requests now require current authorization, expire
    shortly after the registration start, are bound to the initiating identity,
    and are consumed on first use, so a retained finish request can no longer be

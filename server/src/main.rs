@@ -33,12 +33,13 @@ fn bootstrap_credentials(user_id: &lldap_domain::types::UserId) -> ValidationRes
     ValidationResults {
         user: user_id.clone(),
         permission: Permission::Regular,
+        scope: CredentialScope::Full,
     }
 }
 use actix_server::ServerBuilder;
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::TryFutureExt;
-use lldap_auth::access_control::{Permission, ValidationResults};
+use lldap_auth::access_control::{CredentialScope, Permission, ValidationResults};
 use lldap_sql_backend_handler::{
     SqlBackendHandler, register_password,
     sql_tables::{self, get_private_key_info, set_private_key_info},

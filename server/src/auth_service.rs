@@ -14,13 +14,15 @@ use anyhow::Result;
 use chrono::prelude::*;
 use futures::future::{Ready, ok};
 use futures_util::FutureExt;
-use hmac::Hmac;
+use hmac::{Hmac, Mac};
 use jwt::{SignWithKey, VerifyWithKey};
 use lldap_access_control::{
     ReadonlyBackendHandler, UserReadableBackendHandler, can_change_password,
 };
 use lldap_auth::{
-    JWTClaims, access_control::ValidationResults, login, password_reset, registration,
+    JWTClaims,
+    access_control::{CredentialScope, Permission, ValidationResults},
+    login, password_reset, registration,
 };
 use lldap_domain::types::{GroupDetails, UserId};
 use lldap_domain_handlers::handler::{
@@ -41,6 +43,20 @@ use uuid::Uuid;
 
 type Token<S> = jwt::Token<jwt::Header, JWTClaims, S>;
 type SignedToken = Token<jwt::token::Signed>;
+const PASSWORD_RESET_SESSION_DURATION: chrono::Duration = chrono::Duration::minutes(10);
+
+fn auth_cookie_path(server_url: &url::Url) -> String {
+    format!("{}/auth", server_url.path().trim_end_matches('/'))
+}
+
+fn expired_reset_cookie(server_url: &url::Url) -> Cookie<'static> {
+    Cookie::build("token", "")
+        .max_age(0.days())
+        .path(auth_cookie_path(server_url))
+        .http_only(true)
+        .same_site(SameSite::Strict)
+        .finish()
+}
 
 fn default_hash<T: Hash + ?Sized>(token: &T) -> u64 {
     use std::collections::hash_map::DefaultHasher;
@@ -50,21 +66,55 @@ fn default_hash<T: Hash + ?Sized>(token: &T) -> u64 {
     s.finish()
 }
 
+async fn password_version<Handler: TcpBackendHandler>(
+    handler: &Handler,
+    key: &Hmac<Sha512>,
+    user: &UserId,
+) -> lldap_domain_model::error::Result<String> {
+    let password_file = handler.get_password_file(user).await?;
+    // Bind sessions to the password file without exposing the file in tokens.
+    let mut mac = key.clone();
+    mac.update(b"lldap-password-version\0");
+    match password_file {
+        Some(password_file) => {
+            mac.update(&[1]);
+            mac.update(&password_file);
+        }
+        None => mac.update(&[0]),
+    }
+    Ok(mac.finalize().into_bytes()[..32]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
 async fn create_jwt<Handler: TcpBackendHandler>(
     handler: &Handler,
     key: &Hmac<Sha512>,
     user: &UserId,
     groups: HashSet<GroupDetails>,
+    password_version: Option<String>,
+    refresh_token_hash: Option<u64>,
+    password_reset: bool,
 ) -> SignedToken {
+    let now = Utc::now();
     let claims = JWTClaims {
-        exp: Utc::now() + chrono::Duration::days(1),
-        iat: Utc::now(),
+        exp: now
+            + if password_reset {
+                PASSWORD_RESET_SESSION_DURATION
+            } else {
+                chrono::Duration::days(1)
+            },
+        iat: now,
         jti: Uuid::new_v4(),
         user: user.to_string(),
         groups: groups
             .into_iter()
             .map(|g| g.display_name.into_string())
             .collect(),
+        password_version,
+        refresh_token_hash,
+        password_reset,
     };
     let expiry = claims.exp.naive_utc();
     let header = jwt::Header {
@@ -123,7 +173,16 @@ where
         path.push('/');
     };
     let groups = data.get_readonly_handler().get_user_groups(&user).await?;
-    let token = create_jwt(data.get_tcp_handler(), jwt_key, &user, groups).await;
+    let token = create_jwt(
+        data.get_tcp_handler(),
+        jwt_key,
+        &user,
+        groups,
+        None,
+        Some(refresh_token_hash),
+        false,
+    )
+    .await;
     Ok(HttpResponse::Ok()
         .cookie(
             Cookie::build("token", token.as_str())
@@ -231,34 +290,41 @@ async fn get_password_reset_step2<Backend>(
 where
     Backend: TcpBackendHandler + BackendHandler + 'static,
 {
-    let token = request
+    let reset_token = request
         .match_info()
         .get("token")
         .ok_or_else(|| TcpError::BadRequest("Missing reset token".to_owned()))?;
     let user_id = data
         .get_tcp_handler()
-        .get_user_id_for_password_reset_token(token)
+        .get_user_id_for_password_reset_token(reset_token)
         .await
         .map_err(|e| {
             debug!("Reset token error: {e:#}");
             TcpError::NotFoundError("Wrong or expired reset token".to_owned())
         })?;
-    let _ = data
-        .get_tcp_handler()
-        .delete_password_reset_token(token)
-        .await;
     let groups = HashSet::new();
-    let token = create_jwt(data.get_tcp_handler(), &data.jwt_key, &user_id, groups).await;
-    let mut path = data.server_url.path().to_string();
-    if !path.ends_with('/') {
-        path.push('/');
-    };
+    let version = password_version(data.get_tcp_handler(), &data.jwt_key, &user_id).await?;
+    let token = create_jwt(
+        data.get_tcp_handler(),
+        &data.jwt_key,
+        &user_id,
+        groups,
+        Some(version),
+        None,
+        true,
+    )
+    .await;
+    data.get_tcp_handler()
+        .delete_password_reset_token(reset_token)
+        .await?;
     Ok(HttpResponse::Ok()
         .cookie(
             Cookie::build("token", token.as_str())
-                .max_age(5.minutes())
+                .max_age(time::Duration::minutes(
+                    PASSWORD_RESET_SESSION_DURATION.num_minutes(),
+                ))
                 // Cookie is only valid to reset the password.
-                .path(format!("{path}auth"))
+                .path(auth_cookie_path(&data.server_url))
                 .http_only(true)
                 .same_site(SameSite::Strict)
                 .finish(),
@@ -367,7 +433,16 @@ where
     // token.
     let groups = data.get_readonly_handler().get_user_groups(name).await?;
     let (refresh_token, max_age) = data.get_tcp_handler().create_refresh_token(name).await?;
-    let token = create_jwt(data.get_tcp_handler(), &data.jwt_key, name, groups).await;
+    let token = create_jwt(
+        data.get_tcp_handler(),
+        &data.jwt_key,
+        name,
+        groups,
+        None,
+        Some(default_hash(&refresh_token)),
+        false,
+    )
+    .await;
     let refresh_token_plus_name = refresh_token + "+" + name.as_str();
     let mut path = data.server_url.path().to_string();
     if !path.ends_with('/') {
@@ -382,6 +457,7 @@ where
                 .same_site(SameSite::Strict)
                 .finish(),
         )
+        .cookie(expired_reset_cookie(&data.server_url))
         .cookie(
             Cookie::build("refresh_token", refresh_token_plus_name.clone())
                 .max_age(max_age.num_days().days())
@@ -404,11 +480,8 @@ async fn opaque_login_finish<Backend>(
 where
     Backend: TcpBackendHandler + BackendHandler + OpaqueHandler + 'static,
 {
-    match data
-        .get_opaque_handler()
-        .login_finish(request.into_inner())
-        .await
-    {
+    let request = request.into_inner();
+    match data.get_opaque_handler().login_finish(request).await {
         Ok(name) => get_login_successful_response(&data, &name).await,
         Err(e) => Err(e.into()),
     }
@@ -462,7 +535,7 @@ async fn opaque_register_start<Backend>(
     data: web::Data<AppState<Backend>>,
 ) -> TcpResult<registration::ServerRegistrationStartResponse>
 where
-    Backend: BackendHandler + OpaqueHandler + 'static,
+    Backend: TcpBackendHandler + BackendHandler + OpaqueHandler + 'static,
 {
     use actix_web::FromRequest;
     let inner_payload = &mut payload.into_inner();
@@ -502,7 +575,7 @@ async fn opaque_register_start_handler<Backend>(
     data: web::Data<AppState<Backend>>,
 ) -> ApiResult<registration::ServerRegistrationStartResponse>
 where
-    Backend: BackendHandler + OpaqueHandler + 'static,
+    Backend: TcpBackendHandler + BackendHandler + OpaqueHandler + 'static,
 {
     opaque_register_start(request, payload, data)
         .await
@@ -541,7 +614,11 @@ where
     data.get_opaque_handler()
         .registration_finish(finish_request, &validation_result)
         .await?;
-    Ok(HttpResponse::Ok().finish())
+    let mut response = HttpResponse::Ok();
+    if validation_result.scope == CredentialScope::PasswordReset {
+        response.cookie(expired_reset_cookie(&data.server_url));
+    }
+    Ok(response.finish())
 }
 
 async fn opaque_register_finish_handler<Backend>(
@@ -614,14 +691,18 @@ where
 }
 
 #[instrument(skip_all, level = "debug", err, ret)]
-pub(crate) async fn check_if_token_is_valid<Backend: BackendHandler>(
+pub(crate) async fn check_if_token_is_valid<Backend: TcpBackendHandler + BackendHandler>(
     state: &AppState<Backend>,
     token_str: &str,
 ) -> Result<ValidationResults, actix_web::Error> {
     let token: Token<_> = VerifyWithKey::verify_with_key(token_str, &state.jwt_key)
         .map_err(|_| ErrorUnauthorized("Invalid JWT"))?;
+    let is_password_reset = token.claims().password_reset;
     if token.claims().exp.lt(&Utc::now()) {
         return Err(ErrorUnauthorized("Expired JWT"));
+    }
+    if is_password_reset && token.claims().iat + PASSWORD_RESET_SESSION_DURATION < Utc::now() {
+        return Err(ErrorUnauthorized("Expired password reset token"));
     }
     if token.header().algorithm != jwt::AlgorithmType::Hs512 {
         return Err(ErrorUnauthorized(format!(
@@ -634,6 +715,38 @@ pub(crate) async fn check_if_token_is_valid<Backend: BackendHandler>(
         return Err(ErrorUnauthorized("JWT was logged out"));
     }
     let user = UserId::new(&token.claims().user);
+    if !state
+        .get_tcp_handler()
+        .check_jwt(jwt_hash, &user)
+        .await
+        .map_err(ErrorInternalServerError)?
+    {
+        return Err(ErrorUnauthorized("JWT was logged out"));
+    }
+    if let Some(refresh_token_hash) = token.claims().refresh_token_hash
+        && !state
+            .get_tcp_handler()
+            .check_token(refresh_token_hash, &user)
+            .await
+            .map_err(ErrorInternalServerError)?
+    {
+        return Err(ErrorUnauthorized("JWT was logged out"));
+    }
+    if is_password_reset {
+        if let Some(version) = &token.claims().password_version
+            && password_version(state.get_tcp_handler(), &state.jwt_key, &user)
+                .await
+                .map_err(ErrorInternalServerError)?
+                != *version
+        {
+            return Err(ErrorUnauthorized("JWT was invalidated by a password reset"));
+        }
+        return Ok(ValidationResults {
+            user,
+            permission: Permission::Regular,
+            scope: CredentialScope::PasswordReset,
+        });
+    }
     let current_groups = state
         .get_readonly_handler()
         .get_user_groups(&user)
@@ -708,6 +821,16 @@ mod tests {
         Hmac<Sha512>,
         web::Data<AppState<SqlBackendHandler>>,
     ) {
+        setup_backend_with_url("http://localhost/").await
+    }
+
+    async fn setup_backend_with_url(
+        server_url: &str,
+    ) -> (
+        SqlBackendHandler,
+        Hmac<Sha512>,
+        web::Data<AppState<SqlBackendHandler>>,
+    ) {
         let sql_pool = get_initialized_db().await;
         crate::jwt_sql_tables::init_table(&sql_pool).await.unwrap();
         let handler = SqlBackendHandler::new(
@@ -719,7 +842,7 @@ mod tests {
             backend_handler: AccessControlledBackendHandler::new(handler.clone()),
             jwt_key: jwt_key.clone(),
             jwt_blacklist: RwLock::new(HashSet::new()),
-            server_url: url::Url::parse("http://localhost/").unwrap(),
+            server_url: url::Url::parse(server_url).unwrap(),
             assets_path: PathBuf::from("."),
             mail_options: crate::configuration::MailOptions::default(),
         });
@@ -743,16 +866,85 @@ mod tests {
         jwt_key: &Hmac<Sha512>,
         username: &str,
     ) -> String {
-        create_jwt(handler, jwt_key, &UserId::new(username), HashSet::new())
+        let user = UserId::new(username);
+        create_jwt(handler, jwt_key, &user, HashSet::new(), None, None, false)
             .await
             .as_str()
             .to_owned()
+    }
+
+    #[actix_web::test]
+    async fn test_password_reset_session_lasts_ten_minutes() {
+        let (handler, jwt_key, state) = setup_backend().await;
+        insert_user(&handler, "bob").await;
+        let user = UserId::new("bob");
+        let reset = handler.start_password_reset(&user).await.unwrap().unwrap();
+        let app = actix_test::init_service(App::new().app_data(state.clone()).service(
+            web::scope("auth").configure(|cfg| configure_server::<SqlBackendHandler>(cfg, true)),
+        ))
+        .await;
+        let response = actix_test::TestRequest::get()
+            .uri(&format!("/auth/reset/step2/{reset}"))
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let cookie = response
+            .response()
+            .cookies()
+            .find(|cookie| cookie.name() == "token")
+            .unwrap();
+        assert_eq!(cookie.max_age().unwrap().whole_seconds(), 600);
+        assert_eq!(cookie.path(), Some("/auth"));
+        let session: password_reset::ServerPasswordResetResponse =
+            actix_test::read_body_json(response).await;
+        let token: Token<_> =
+            VerifyWithKey::verify_with_key(session.token.as_str(), &jwt_key).unwrap();
+        assert_eq!((token.claims().exp - token.claims().iat).num_seconds(), 600);
+
+        for (minutes, valid) in [(6, true), (11, false)] {
+            let mut claims = token.claims().clone();
+            claims.iat = Utc::now() - chrono::Duration::minutes(minutes);
+            claims.exp = Utc::now() + chrono::Duration::minutes(10);
+            let token = jwt::Token::new(
+                jwt::Header {
+                    algorithm: jwt::AlgorithmType::Hs512,
+                    ..Default::default()
+                },
+                claims,
+            )
+            .sign_with_key(&jwt_key)
+            .unwrap();
+            handler
+                .register_jwt(
+                    &user,
+                    default_hash(token.as_str()),
+                    token.claims().exp.naive_utc(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                check_if_token_is_valid(&state, token.as_str())
+                    .await
+                    .is_ok(),
+                valid
+            );
+        }
     }
 
     async fn stage_password_change(
         handler: &SqlBackendHandler,
         username: &str,
         password: &str,
+    ) -> registration::ClientRegistrationFinishRequest {
+        stage_password_change_with_permission(handler, username, password, Permission::Regular)
+            .await
+    }
+
+    async fn stage_password_change_with_permission(
+        handler: &SqlBackendHandler,
+        username: &str,
+        password: &str,
+        permission: Permission,
     ) -> registration::ClientRegistrationFinishRequest {
         let mut rng = rand::rngs::OsRng;
         let client_start = lldap_auth::opaque::client::registration::start_registration(
@@ -768,7 +960,8 @@ mod tests {
                 },
                 &ValidationResults {
                     user: username.into(),
-                    permission: lldap_auth::access_control::Permission::Regular,
+                    permission,
+                    scope: CredentialScope::Full,
                 },
             )
             .await
@@ -821,7 +1014,7 @@ mod tests {
         let groups = UserBackendHandler::get_user_groups(&handler, &user)
             .await
             .unwrap();
-        let admin_token = create_jwt(&handler, &jwt_key, &user, groups).await;
+        let admin_token = create_jwt(&handler, &jwt_key, &user, groups, None, None, false).await;
         assert!(
             check_if_token_is_valid(&state, admin_token.as_str())
                 .await
@@ -868,6 +1061,231 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    #[actix_web::test]
+    async fn test_password_change_preserves_sessions() {
+        let (handler, jwt_key, state) = setup_backend().await;
+        insert_user(&handler, "bob").await;
+        let bob = UserId::new("bob");
+        let bob_jwt = mint_jwt(&handler, &jwt_key, "bob").await;
+        let other_jwt = mint_jwt(&handler, &jwt_key, "bob").await;
+        let (refresh, _) = handler.create_refresh_token(&bob).await.unwrap();
+        let reset = handler.start_password_reset(&bob).await.unwrap().unwrap();
+        let finish_request = stage_password_change(&handler, "bob", "new_password").await;
+        let app = actix_test::init_service(App::new().app_data(state.clone()).service(
+            web::scope("auth").configure(|cfg| configure_server::<SqlBackendHandler>(cfg, true)),
+        ))
+        .await;
+
+        let response = post_finish(&finish_request, Some(bob_jwt.clone()))
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.response().cookies().all(|c| c.name() != "token"));
+        assert!(check_if_token_is_valid(&state, &bob_jwt).await.is_ok());
+        assert!(check_if_token_is_valid(&state, &other_jwt).await.is_ok());
+        let response = actix_test::TestRequest::get()
+            .uri("/auth/refresh")
+            .insert_header(("refresh-token", format!("{refresh}+bob")))
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            handler
+                .get_user_id_for_password_reset_token(&reset)
+                .await
+                .is_err()
+        );
+        lldap_sql_backend_handler::register_password(
+            &handler,
+            &ValidationResults {
+                user: UserId::new("admin"),
+                permission: Permission::Admin,
+                scope: CredentialScope::Full,
+            },
+            bob,
+            &secstr::SecUtf8::from("admin_changed_password"),
+        )
+        .await
+        .unwrap();
+        assert!(check_if_token_is_valid(&state, &bob_jwt).await.is_ok());
+        assert!(check_if_token_is_valid(&state, &other_jwt).await.is_ok());
+    }
+
+    #[actix_web::test]
+    async fn test_password_reset_revokes_only_target_users_tokens() {
+        let (handler, jwt_key, state) = setup_backend_with_url("http://localhost/lldap/").await;
+        insert_user(&handler, "bob").await;
+        insert_user(&handler, "john").await;
+        let bob = UserId::new("bob");
+        let john = UserId::new("john");
+        let bob_jwt = mint_jwt(&handler, &jwt_key, "bob").await;
+        let other_bob_jwt = mint_jwt(&handler, &jwt_key, "bob").await;
+        let john_jwt = mint_jwt(&handler, &jwt_key, "john").await;
+        let (bob_refresh, _) = handler.create_refresh_token(&bob).await.unwrap();
+        let (john_refresh, _) = handler.create_refresh_token(&john).await.unwrap();
+        let bob_reset = handler.start_password_reset(&bob).await.unwrap().unwrap();
+        let john_reset = handler.start_password_reset(&john).await.unwrap().unwrap();
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(state.clone())
+                .service(
+                    web::scope("auth")
+                        .configure(|cfg| configure_server::<SqlBackendHandler>(cfg, true)),
+                )
+                .service(
+                    web::scope("api")
+                        .configure(crate::graphql_server::configure_endpoint::<SqlBackendHandler>),
+                ),
+        )
+        .await;
+
+        let response = actix_test::TestRequest::get()
+            .uri(&format!("/auth/reset/step2/{bob_reset}"))
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let reset_cookie = response
+            .response()
+            .cookies()
+            .find(|cookie| cookie.name() == "token")
+            .unwrap();
+        assert_eq!(reset_cookie.path(), Some("/lldap/auth"));
+        assert_eq!(reset_cookie.max_age().unwrap().whole_seconds(), 600);
+        let reset_session: password_reset::ServerPasswordResetResponse =
+            actix_test::read_body_json(response).await;
+        let response = actix_test::TestRequest::post()
+            .uri("/api/graphql")
+            .insert_header(("Authorization", format!("Bearer {}", reset_session.token)))
+            .set_json(serde_json::json!({"query": "{ __typename }"}))
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let mut rng = rand::rngs::OsRng;
+        let client_start =
+            lldap_auth::opaque::client::registration::start_registration(b"new_password", &mut rng)
+                .unwrap();
+        let response = actix_test::TestRequest::post()
+            .uri("/auth/opaque/register/start")
+            .insert_header(("Authorization", format!("Bearer {}", reset_session.token)))
+            .set_json(registration::ClientRegistrationStartRequest {
+                username: bob.clone(),
+                registration_start_request: client_start.message,
+            })
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let start: registration::ServerRegistrationStartResponse =
+            actix_test::read_body_json(response).await;
+        let finish = lldap_auth::opaque::client::registration::finish_registration(
+            client_start.state,
+            start.registration_response,
+            &mut rng,
+        )
+        .unwrap();
+        let finish_request = registration::ClientRegistrationFinishRequest {
+            server_data: start.server_data,
+            registration_upload: finish.message,
+        };
+        let response = post_finish(&finish_request, Some(bob_jwt.clone()))
+            .send_request(&app)
+            .await;
+        assert_ne!(response.status(), StatusCode::OK);
+        assert!(response.response().cookies().all(|c| c.name() != "token"));
+        let response = post_finish(&finish_request, Some(reset_session.token))
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let expired_cookie = response
+            .response()
+            .cookies()
+            .find(|cookie| cookie.name() == "token")
+            .unwrap();
+        assert_eq!(expired_cookie.path(), Some("/lldap/auth"));
+        assert_eq!(expired_cookie.max_age().unwrap().whole_seconds(), 0);
+        assert!(check_if_token_is_valid(&state, &bob_jwt).await.is_err());
+        assert!(
+            check_if_token_is_valid(&state, &other_bob_jwt)
+                .await
+                .is_err()
+        );
+        assert!(check_if_token_is_valid(&state, &john_jwt).await.is_ok());
+        assert!(
+            !handler
+                .check_token(default_hash(&bob_refresh), &bob)
+                .await
+                .unwrap()
+        );
+        assert!(
+            handler
+                .check_token(default_hash(&john_refresh), &john)
+                .await
+                .unwrap()
+        );
+        assert!(
+            handler
+                .get_user_id_for_password_reset_token(&bob_reset)
+                .await
+                .is_err()
+        );
+        assert!(
+            handler
+                .get_user_id_for_password_reset_token(&john_reset)
+                .await
+                .is_ok()
+        );
+
+        let response = actix_test::TestRequest::get()
+            .uri("/auth/refresh")
+            .insert_header(("refresh-token", format!("{bob_refresh}+bob")))
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let response = actix_test::TestRequest::post()
+            .uri("/auth/simple/login")
+            .set_json(&login::ClientSimpleLoginRequest {
+                username: bob,
+                password: "new_password".to_string(),
+            })
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let token_cookies: Vec<_> = response
+            .response()
+            .cookies()
+            .filter(|cookie| cookie.name() == "token")
+            .collect();
+        assert_eq!(token_cookies.len(), 2);
+        assert!(token_cookies.iter().any(|cookie| {
+            cookie.path() == Some("/lldap/") && cookie.max_age().unwrap().whole_seconds() > 0
+        }));
+        assert!(token_cookies.iter().any(|cookie| {
+            cookie.path() == Some("/lldap/auth") && cookie.max_age().unwrap().whole_seconds() == 0
+        }));
+        let session: login::ServerLoginResponse = actix_test::read_body_json(response).await;
+        assert!(
+            check_if_token_is_valid(&state, &session.token)
+                .await
+                .is_ok()
+        );
+        let response = actix_test::TestRequest::get()
+            .uri("/auth/refresh")
+            .insert_header(("refresh-token", session.refresh_token.unwrap()))
+            .send_request(&app)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        for username in ["bob", "missing"] {
+            let response = actix_test::TestRequest::post()
+                .uri("/auth/simple/login")
+                .set_json(&login::ClientSimpleLoginRequest {
+                    username: username.into(),
+                    password: "wrong_password".to_string(),
+                })
+                .send_request(&app)
+                .await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
     }
 
     #[actix_web::test]

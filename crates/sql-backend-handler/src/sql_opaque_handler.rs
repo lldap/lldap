@@ -2,15 +2,20 @@ use crate::SqlBackendHandler;
 use async_trait::async_trait;
 use base64::Engine;
 use lldap_access_control::can_change_password;
-use lldap_auth::opaque;
+use lldap_auth::{access_control::CredentialScope, opaque};
 use lldap_domain::types::UserId;
 use lldap_domain_handlers::handler::{BindRequest, LoginHandler};
 use lldap_domain_model::{
     error::{DomainError, Result},
-    model::{self, UserColumn},
+    model::{
+        self, JwtRefreshStorageColumn, JwtStorageColumn, PasswordResetTokensColumn, UserColumn,
+    },
 };
 use lldap_opaque_handler::{OpaqueHandler, ValidationResults, login, registration};
-use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect,
+    TransactionTrait,
+};
 use secstr::SecUtf8;
 use tracing::{debug, info, instrument, warn};
 
@@ -126,11 +131,23 @@ impl OpaqueHandler for SqlOpaqueHandler {
     ) -> Result<login::ServerLoginStartResponse> {
         let user_id = request.username;
         info!(r#"OPAQUE login attempt for "{}""#, &user_id);
-        let maybe_password_file = self
-            .get_password_file_for_user(user_id.clone())
-            .await?
+        let password_record = model::User::find_by_id(user_id.clone())
+            .select_only()
+            .column(UserColumn::PasswordHash)
+            .column(UserColumn::PasswordModifiedDate)
+            .into_tuple::<(Option<Vec<u8>>, chrono::NaiveDateTime)>()
+            .one(&self.sql_pool)
+            .await?;
+        let (password_file, password_modified_at_snapshot) = match password_record {
+            Some((Some(password_file), modified_at)) => {
+                (Some(password_file), Some(modified_at.and_utc()))
+            }
+            _ => (None, None),
+        };
+        let maybe_password_file = password_file
+            .as_ref()
             .map(|bytes| {
-                opaque::server::ServerRegistration::deserialize(&bytes).map_err(|_| {
+                opaque::server::ServerRegistration::deserialize(bytes).map_err(|_| {
                     DomainError::InternalError(format!("Corrupted password file for {}", &user_id))
                 })
             })
@@ -149,6 +166,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let server_data = login::ServerData {
             username: user_id,
             server_login: start_response.state,
+            password_modified_at_snapshot,
         };
         let encrypted_state = orion::aead::seal(&secret_key, &bincode::serialize(&server_data)?)?;
 
@@ -164,6 +182,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let login::ServerData {
             username,
             server_login,
+            password_modified_at_snapshot,
         } = bincode::deserialize(&orion::aead::open(
             &secret_key,
             &base64::engine::general_purpose::STANDARD.decode(&request.server_data)?,
@@ -181,6 +200,16 @@ impl OpaqueHandler for SqlOpaqueHandler {
             }
         };
 
+        if password_modified_at_snapshot.is_none()
+            || self
+                .get_password_modified_date_for_user(username.clone())
+                .await?
+                != password_modified_at_snapshot
+        {
+            return Err(DomainError::AuthenticationError(
+                "The password changed during login".to_string(),
+            ));
+        }
         Ok(username)
     }
 
@@ -205,6 +234,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let server_data = registration::ServerData {
             username: request.username,
             initiator: validation_results.user.clone(),
+            initiator_is_password_reset: validation_results.scope == CredentialScope::PasswordReset,
             expires_at: registration_transaction_expiry(),
             password_modified_at_snapshot,
         };
@@ -225,6 +255,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
         let registration::ServerData {
             username,
             initiator,
+            initiator_is_password_reset,
             expires_at,
             password_modified_at_snapshot,
         } = bincode::deserialize(&orion::aead::open(
@@ -239,6 +270,13 @@ impl OpaqueHandler for SqlOpaqueHandler {
         if validation_results.user != initiator {
             return Err(DomainError::AuthenticationError(
                 "The registration request was started by another user".to_string(),
+            ));
+        }
+        if initiator_is_password_reset
+            != (validation_results.scope == CredentialScope::PasswordReset)
+        {
+            return Err(DomainError::AuthenticationError(
+                "The registration request was started with different credentials".to_string(),
             ));
         }
         if !can_change_password(self, validation_results, &username).await? {
@@ -260,7 +298,8 @@ impl OpaqueHandler for SqlOpaqueHandler {
                 password_modified_at_snapshot.naive_utc(),
             ),
         };
-        let update_result = model::User::update_many()
+        let transaction = self.sql_pool.begin().await?;
+        let update = model::User::update_many()
             .col_expr(
                 UserColumn::PasswordHash,
                 sea_orm::sea_query::Expr::value(password_file.serialize()),
@@ -274,16 +313,15 @@ impl OpaqueHandler for SqlOpaqueHandler {
                 sea_orm::sea_query::Expr::value(now),
             )
             .filter(ColumnTrait::eq(&UserColumn::UserId, username.clone()))
-            .filter(password_snapshot_matches)
-            .exec(&self.sql_pool)
-            .await?;
+            .filter(password_snapshot_matches);
+        let update_result = update.exec(&transaction).await?;
         assert!(
             update_result.rows_affected <= 1,
             "Password update affected more than one user"
         );
         if update_result.rows_affected == 0 {
-            if self
-                .get_password_modified_date_for_user(username.clone())
+            if model::User::find_by_id(username.clone())
+                .one(&transaction)
                 .await?
                 .is_none()
             {
@@ -297,6 +335,21 @@ impl OpaqueHandler for SqlOpaqueHandler {
                     .to_string(),
             ));
         }
+        if initiator_is_password_reset {
+            model::JwtStorage::delete_many()
+                .filter(JwtStorageColumn::UserId.eq(&username))
+                .exec(&transaction)
+                .await?;
+            model::JwtRefreshStorage::delete_many()
+                .filter(JwtRefreshStorageColumn::UserId.eq(&username))
+                .exec(&transaction)
+                .await?;
+        }
+        model::PasswordResetTokens::delete_many()
+            .filter(PasswordResetTokensColumn::UserId.eq(&username))
+            .exec(&transaction)
+            .await?;
+        transaction.commit().await?;
         info!(r#"Successfully (re)set password for "{}""#, &username);
         Ok(())
     }
@@ -354,6 +407,7 @@ mod tests {
         ValidationResults {
             user: UserId::new(username),
             permission: Permission::Regular,
+            scope: CredentialScope::Full,
         }
     }
 
@@ -361,6 +415,7 @@ mod tests {
         ValidationResults {
             user: UserId::new("admin"),
             permission: Permission::Admin,
+            scope: CredentialScope::Full,
         }
     }
 
@@ -441,6 +496,85 @@ mod tests {
             .await
             .unwrap_err();
         attempt_login(&backend_handler, "bob", "bob00").await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_login_started_before_password_change_is_rejected() -> Result<()> {
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool);
+        insert_user(&handler, "bob", "old_password").await;
+        let mut rng = rand::rngs::OsRng;
+        let client_start = opaque::client::login::start_login("old_password", &mut rng)?;
+        let response = handler
+            .login_start(login::ClientLoginStartRequest {
+                username: UserId::new("bob"),
+                login_start_request: client_start.message,
+            })
+            .await?;
+        let client_finish =
+            opaque::client::login::finish_login(client_start.state, response.credential_response)?;
+        register_password(
+            &handler,
+            &admin_credentials(),
+            UserId::new("bob"),
+            &secstr::SecUtf8::from("new_password"),
+        )
+        .await?;
+        let result = handler
+            .login_finish(login::ClientLoginFinishRequest {
+                server_data: response.server_data,
+                credential_finalization: client_finish.message,
+            })
+            .await;
+        assert!(matches!(result, Err(DomainError::AuthenticationError(_))));
+        attempt_login(&handler, "bob", "new_password").await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_password_reset_rolls_back_if_token_revocation_fails() -> Result<()> {
+        use sea_orm::Statement;
+
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool.clone());
+        insert_user(&handler, "bob", "old_password").await;
+        sql_pool
+            .execute(Statement::from_string(
+                DbBackend::Sqlite,
+                "INSERT INTO jwt_storage (jwt_hash, user_id, expiry_date, blacklisted) VALUES (1, 'bob', '2030-01-01 00:00:00', 0)",
+            ))
+            .await?;
+        sql_pool
+            .execute(Statement::from_string(
+                DbBackend::Sqlite,
+                "CREATE TRIGGER fail_jwt_delete BEFORE DELETE ON jwt_storage BEGIN SELECT RAISE(FAIL, 'test failure'); END",
+            ))
+            .await?;
+        assert!(
+            register_password(
+                &handler,
+                &ValidationResults {
+                    user: UserId::new("bob"),
+                    permission: Permission::Regular,
+                    scope: CredentialScope::PasswordReset,
+                },
+                UserId::new("bob"),
+                &secstr::SecUtf8::from("new_password"),
+            )
+            .await
+            .is_err()
+        );
+        attempt_login(&handler, "bob", "old_password").await?;
+        attempt_login(&handler, "bob", "new_password")
+            .await
+            .unwrap_err();
+        assert!(
+            model::JwtStorage::find_by_id(1)
+                .one(&sql_pool)
+                .await?
+                .is_some()
+        );
         Ok(())
     }
 
@@ -672,6 +806,7 @@ mod tests {
         let server_data = registration::ServerData {
             username: UserId::new("bob"),
             initiator: UserId::new("bob"),
+            initiator_is_password_reset: false,
             expires_at: chrono::Utc.timestamp_opt(0, 0).unwrap(),
             password_modified_at_snapshot: chrono::Utc.timestamp_opt(0, 0).unwrap(),
         };

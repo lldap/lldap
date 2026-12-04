@@ -8,6 +8,7 @@ use std::collections::HashSet;
 pub trait TcpBackendHandler: Sync {
     async fn get_jwt_blacklist(&self) -> anyhow::Result<HashSet<u64>>;
     async fn create_refresh_token(&self, user: &UserId) -> Result<(String, chrono::Duration)>;
+    async fn get_password_file(&self, user: &UserId) -> Result<Option<Vec<u8>>>;
     async fn register_jwt(
         &self,
         user: &UserId,
@@ -15,6 +16,7 @@ pub trait TcpBackendHandler: Sync {
         expiry_date: NaiveDateTime,
     ) -> Result<()>;
     async fn check_token(&self, refresh_token_hash: u64, user: &UserId) -> Result<bool>;
+    async fn check_jwt(&self, jwt_hash: u64, user: &UserId) -> Result<bool>;
     async fn blacklist_jwts(&self, user: &UserId) -> Result<HashSet<u64>>;
     async fn delete_refresh_token(&self, refresh_token_hash: u64) -> Result<()>;
 

@@ -30,6 +30,7 @@ pub mod tests {
     use super::*;
     use crate::sql_tables::init_table;
     use lldap_auth::{
+        access_control::CredentialScope,
         opaque::{self, server::generate_random_private_key},
         registration,
     };
@@ -74,6 +75,7 @@ pub mod tests {
                 &lldap_auth::access_control::ValidationResults {
                     user: name.into(),
                     permission: lldap_auth::access_control::Permission::Regular,
+                    scope: CredentialScope::Full,
                 },
             )
             .await
@@ -93,6 +95,7 @@ pub mod tests {
                 &lldap_auth::access_control::ValidationResults {
                     user: UserId::new(name),
                     permission: lldap_auth::access_control::Permission::Regular,
+                    scope: CredentialScope::Full,
                 },
             )
             .await

@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use lldap_auth::access_control::{Permission, ValidationResults};
+use lldap_auth::access_control::{CredentialScope, Permission, ValidationResults};
 use lldap_domain::{
     public_schema::PublicSchema,
     requests::{
@@ -262,6 +262,7 @@ impl<Handler: BackendHandler> AccessControlledBackendHandler<Handler> {
         let is_in_group = |name: GroupName| groups.clone().any(|g| *g.as_ref() == name);
         ValidationResults {
             user: user_id,
+            scope: CredentialScope::Full,
             permission: if is_in_group("lldap_admin".into()) {
                 Permission::Admin
             } else if is_in_group("lldap_password_manager".into()) {

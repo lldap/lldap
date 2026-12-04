@@ -51,6 +51,7 @@ pub async fn init_table(pool: &DbConnection) -> anyhow::Result<()> {
         }
     };
     migrate_from_version(pool, version, LAST_SCHEMA_VERSION).await?;
+    crate::jwt_sql_tables::init_table(pool).await?;
     Ok(())
 }
 
