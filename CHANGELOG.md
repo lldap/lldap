@@ -5,7 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.4] 2026-12-05
+
+Security release, upgrading urgently is highly recommended.
+
+### Breaking
+
+ - New user and group attributes with the same name must have the same type
+   (#1426). Existing conflicts are unchanged but new user/group creation is
+   blocked while the conflict exists.
+
+### Added
+
+ - Configurable HTTP, LDAP and LDAPS connection handler threads via
+   `advanced.connection_handler_threads`.
+
+### Changed
+
+ - HTTP and LDAP now bind to `::` by default, supporting IPv6 and, where
+   permitted by the OS, IPv4.
+ - LDAP equality filters on list attributes now return `UnwillingToPerform`.
+
+### Fixed
+
+ - LDAP user creation now saves custom attributes and validates attribute types,
+   cardinality and duplicate fields.
+ - LDAP add and delete requests now handle mixed-case DNs.
+ - Unauthorized LDAP password modification requests no longer panic.
+ - User IDs containing spaces now work in web interface routes (#585).
+ - Prebuilt web assets now use relative URLs, including under a subpath.
+ - Database provisioning now creates primary keys for memberships and metadata.
 
 ### Security
 
@@ -14,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
    pending reset links (#1516).
  - LDAP search and compare no longer expose hidden custom attributes to
    unprivileged users (#1534).
+ - LDAP filters no longer reveal hidden built-in attribute values, and subschema
+   responses no longer expose hidden attribute definitions to regular users.
+ - GraphQL user updates now treat hidden attributes as unknown to regular users
+   and prevent them from removing non-editable attributes.
  - Failed LDAP binds clear any previous authorization on the connection (#1548).
  - LDAP connections are closed on their next operation after their user's
    password changes. Mixed-case DNs in LDAP Modify requests no longer panic
@@ -22,7 +55,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
  - OPAQUE registration finish requests now require current authorization, expire
    shortly after the registration start, are bound to the initiating identity,
    and are consumed on first use, so a retained finish request can no longer be
-   replayed anonymously, after logout or after a password reset (#1517)
+   replayed anonymously, after logout or after a password reset (#1517).
+ - Refresh and password-reset tokens now use the operating system's random
+   number generator.
+ - Container builds no longer trust compromised certificate authorities.
+
+### New services
+
+ - Elasticsearch and Kibana
+ - FreeRADIUS
+ - Issuerd
+ - LemonLDAP::NG
 
 ## [0.6.3] 2026-05-01
 
