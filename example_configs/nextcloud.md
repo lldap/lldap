@@ -21,7 +21,7 @@ If you plan on following this tutorial line-by-line, you will now have the follo
 * 1 admin user in any of the following groups:
     1. `lldap_password_manager`
     2. `lldap_strict_readonly`
-* (Atleast) 1 user in the `nextcloud_users` group 
+* (At least) 1 user in the `nextcloud_users` group 
 * (Optional) Any number of users in the `friends` or `family` group.
 
 ## Nextcloud config : the cli way

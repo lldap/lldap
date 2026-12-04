@@ -40,7 +40,7 @@ LDAP_USER_SEARCH_FILTER: (memberof=cn=lldap_guacamole,ou=groups,dc=example,dc=co
 * You set it either through `guacamole.properties` or docker variables, not both.
 * Exclude `ldap-user-search-filter/LDAP_USER_SEARCH_FILTER` if you do not want to limit users based on a group(s)
   * it is a filter that permits users with `lldap_guacamole` sample group.
-* Replace `dc=example,dc=com` with your LLDAP configured domain for all occurances
+* Replace `dc=example,dc=com` with your LLDAP configured domain for all occurrences
 * Apache Guacamole does not lock you out when enabling LDAP.  Your `static` IDs still are able to log in.
 * setting `LDAP_ENCRYPTION_METHOD` is disabling SSL
 

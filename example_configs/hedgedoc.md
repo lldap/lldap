@@ -13,4 +13,4 @@ Any member of the group ```hedgedoc``` can log into hedgedoc.
 - CMD_LDAP_SEARCHFILTER=(&(memberOf=cn=hedgedoc,ou=groups,dc=example,dc=com)(uid={{username}}))
 - CMD_LDAP_USERIDFIELD=uid
 ```
-Replace `dc=example,dc=com` with your LLDAP configured domain for all occurances
+Replace `dc=example,dc=com` with your LLDAP configured domain for all occurrences

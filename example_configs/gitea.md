@@ -24,10 +24,10 @@ Replace every instance of `dc=example,dc=com` with your configured domain.
 
 After applying the above settings, users should be able to log in with either their user name or email address.
 
-## Syncronizing LDAP groups with existing teams in organisations
+## Synchronizing LDAP groups with existing teams in organisations
 
-Groups in LLDAP can be syncronized with teams in organisations. Organisations and teams must be created manually in Gitea. 
-It is possible to syncronize one LDAP group with multiple teams in a Gitea organization.
+Groups in LLDAP can be synchronized with teams in organisations. Organisations and teams must be created manually in Gitea. 
+It is possible to synchronize one LDAP group with multiple teams in a Gitea organization.
 
 Check `Enable LDAP Groups`
 

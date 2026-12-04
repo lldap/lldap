@@ -7,7 +7,7 @@ Their wiki page is here: https://github.com/wekan/wekan/wiki/LDAP
 Their Docker Compose file with all possible LDAP configuration values and their explanation is here: https://github.com/wekan/wekan/blob/master/docker-compose.yml
 
 ## Docker Sample Settings
-Here is a working example for an LDAP confiuration via Docker Compose Environment variables:
+Here is a working example for an LDAP configuration via Docker Compose Environment variables:
 ```
     environment:
       # Other values for your WeKan installation

@@ -11,7 +11,7 @@
 | Search Filter        | `(&(uid=%s)(memberof=cn=lldap_syncthing,ou=groups,dc=example,dc=com))` | Filters on users belonging to group `lldap_syncthing` |
 | Transport            | `plain`                                                                |                                                       |
 
-Replace `dc=example,dc=com` with your LLDAP configured domain for all occurances
+Replace `dc=example,dc=com` with your LLDAP configured domain for all occurrences
 
 Leave **Search Base DN** and **Search Filter** both blank if you are not using any filters.
 
