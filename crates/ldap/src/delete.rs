@@ -140,6 +140,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_delete_user_with_mixed_case_dn() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_get_user_details()
+            .with(eq(UserId::new("bob")))
+            .return_once(|_| {
+                Ok(User {
+                    user_id: UserId::new("bob"),
+                    ..Default::default()
+                })
+            });
+        mock.expect_delete_user()
+            .with(eq(UserId::new("bob")))
+            .times(1)
+            .return_once(|_| Ok(()));
+        let mut ldap_handler = setup_bound_admin_handler(mock).await;
+        let request = LdapOp::DelRequest("UID=Bob,OU=People,DC=Example,DC=COM".to_owned());
+        assert_eq!(
+            ldap_handler.handle_ldap_message(request).await,
+            Some(vec![make_del_response(
+                LdapResultCode::Success,
+                String::new()
+            )])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_delete_rejects_malformed_mixed_case_dn() {
+        let mut ldap_handler = setup_bound_admin_handler(MockTestBackendHandler::new()).await;
+        for dn in [
+            "CNEngineering,OU=Groups,DC=Example,DC=COM",
+            "CN=Engineering=Other,OU=Groups,DC=Example,DC=COM",
+            "CN=Engineering,OU=Groups,DC=Other,DC=COM",
+        ] {
+            let response = ldap_handler
+                .handle_ldap_message(LdapOp::DelRequest(dn.to_owned()))
+                .await;
+            assert!(matches!(
+                response.as_deref(),
+                Some([LdapOp::DelResponse(result)]) if result.code == LdapResultCode::InvalidDNSyntax
+            ));
+        }
+    }
+
+    #[tokio::test]
     async fn test_delete_group() {
         let mut mock = MockTestBackendHandler::new();
         mock.expect_list_groups()

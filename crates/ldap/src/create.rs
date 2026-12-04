@@ -196,7 +196,7 @@ async fn create_user(
                     "user_id",
                     &raw_values,
                 )?;
-                if value != user_id.as_str() {
+                if UserId::from(value) != user_id {
                     return Err(constraint_violation(format!(
                         "Attribute {ldap_attribute_name} does not match the DN"
                     )));
@@ -328,6 +328,90 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_create_user_with_mixed_case_dn() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_create_user()
+            .with(eq(CreateUserRequest {
+                user_id: UserId::new("bob"),
+                email: "".into(),
+                display_name: Some("Bob".to_string()),
+                ..Default::default()
+            }))
+            .times(1)
+            .return_once(|_| Ok(()));
+        let mut ldap_handler = setup_bound_admin_handler(mock).await;
+        let request = LdapAddRequest {
+            dn: "UID=Bob,OU=People,DC=Example,DC=COM".to_owned(),
+            attributes: vec![
+                LdapPartialAttribute {
+                    atype: "cn".to_owned(),
+                    vals: vec![b"Bob".to_vec()],
+                },
+                LdapPartialAttribute {
+                    atype: "uid".to_owned(),
+                    vals: vec![b"Bob".to_vec()],
+                },
+            ],
+        };
+        assert_eq!(
+            ldap_handler
+                .handle_ldap_message(LdapOp::AddRequest(request))
+                .await,
+            Some(vec![make_add_response(
+                LdapResultCode::Success,
+                String::new()
+            )])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_create_rejects_malformed_mixed_case_dn() {
+        let mut ldap_handler = setup_bound_admin_handler(MockTestBackendHandler::new()).await;
+        for dn in [
+            "UIDBob,OU=People,DC=Example,DC=COM",
+            "UID=Bob=Alice,OU=People,DC=Example,DC=COM",
+            "UID=Bob,OU=People,DC=Other,DC=COM",
+        ] {
+            let response = ldap_handler
+                .handle_ldap_message(LdapOp::AddRequest(LdapAddRequest {
+                    dn: dn.to_owned(),
+                    attributes: Vec::new(),
+                }))
+                .await;
+            assert!(matches!(
+                response.as_deref(),
+                Some([LdapOp::AddResponse(result)]) if result.code == LdapResultCode::InvalidDNSyntax
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_create_group_with_mixed_case_dn_keeps_display_name_case() {
+        let mut mock = MockTestBackendHandler::new();
+        // GroupName compares without regard to case, so check the raw string.
+        mock.expect_create_group()
+            .withf(|request| {
+                request.display_name.as_str() == "Engineering" && request.attributes.is_empty()
+            })
+            .times(1)
+            .return_once(|_| Ok(GroupId(1)));
+        let mut ldap_handler = setup_bound_admin_handler(mock).await;
+        let request = LdapAddRequest {
+            dn: "CN=Engineering,OU=Groups,DC=Example,DC=COM".to_owned(),
+            attributes: Vec::new(),
+        };
+        assert_eq!(
+            ldap_handler
+                .handle_ldap_message(LdapOp::AddRequest(request))
+                .await,
+            Some(vec![make_add_response(
+                LdapResultCode::Success,
+                String::new()
+            )])
+        );
+    }
+
+    #[tokio::test]
     async fn test_create_user_with_schema_attributes() {
         let mut mock = MockTestBackendHandler::new();
         mock.expect_get_schema().times(1).returning(|| {
@@ -403,6 +487,29 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.code, LdapResultCode::UndefinedAttributeType);
+    }
+
+    #[tokio::test]
+    async fn test_create_user_rejects_mismatched_uid() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_get_schema().times(1).returning(|| {
+            Ok(schema_with_user_attributes(vec![user_attribute_schema(
+                "user_id",
+                AttributeType::String,
+                false,
+            )]))
+        });
+        let err = create_user(
+            &mock,
+            UserId::new("bob"),
+            vec![LdapPartialAttribute {
+                atype: "uid".to_owned(),
+                vals: vec![b"Alice".to_vec()],
+            }],
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, LdapResultCode::ConstraintViolation);
     }
 
     #[tokio::test]
