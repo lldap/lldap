@@ -9,9 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
- - JWT permissions now reflect current group membership. Resetting a forgotten
-   password invalidates the affected user's sessions; changing a password
-   invalidates pending reset links.
+ - JWT and LDAP permissions now reflect current group membership. Changing or
+   resetting a password invalidates the affected user's web sessions and
+   pending reset links (#1516).
+ - LDAP search and compare no longer expose hidden custom attributes to
+   unprivileged users (#1534).
+ - Failed LDAP binds clear any previous authorization on the connection (#1548).
+ - LDAP connections are closed on their next operation after their user's
+   password changes. Mixed-case DNs in LDAP Modify requests no longer panic
+   (#1542).
+ - GraphQL mutations are rejected over HTTP GET.
  - OPAQUE registration finish requests now require current authorization, expire
    shortly after the registration start, are bound to the initiating identity,
    and are consumed on first use, so a retained finish request can no longer be

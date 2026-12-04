@@ -6,6 +6,7 @@ use crate::{
     infra::{
         api::HostService,
         common_component::{CommonComponent, CommonComponentParts},
+        cookies::{delete_cookie, get_cookie},
     },
 };
 use anyhow::{Result, anyhow, bail};
@@ -59,10 +60,11 @@ pub struct ChangePasswordForm {
     opaque_data: OpaqueData,
 }
 
-#[derive(Clone, PartialEq, Eq, Properties)]
+#[derive(Clone, PartialEq, Properties)]
 pub struct Props {
     pub username: String,
     pub is_admin: bool,
+    pub on_logged_out: Callback<()>,
 }
 
 pub enum Msg {
@@ -175,12 +177,16 @@ impl CommonComponent<ChangePasswordForm> for ChangePasswordForm {
                 Ok(false)
             }
             Msg::RegistrationFinishResponse(response) => {
-                if response.is_ok() {
+                response?;
+                if get_cookie("user_id")?.as_deref() == Some(ctx.props().username.as_str()) {
+                    delete_cookie("user_id")?;
+                    delete_cookie("is_admin")?;
+                    ctx.props().on_logged_out.emit(());
+                } else {
                     ctx.link().history().unwrap().push(AppRoute::UserDetails {
                         user_id: ctx.props().username.clone(),
                     });
                 }
-                response?;
                 Ok(true)
             }
         }

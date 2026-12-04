@@ -231,6 +231,8 @@ pub mod tests {
     #[tokio::test]
     async fn test_bind() {
         let mut mock = MockTestBackendHandler::new();
+        mock.expect_get_user_details()
+            .returning(|_| Ok(lldap_domain::types::User::default()));
         mock.expect_bind()
             .with(eq(lldap_domain_handlers::handler::BindRequest {
                 name: UserId::new("bob"),
@@ -256,6 +258,8 @@ pub mod tests {
     #[tokio::test]
     async fn test_admin_bind() {
         let mut mock = MockTestBackendHandler::new();
+        mock.expect_get_user_details()
+            .returning(|_| Ok(lldap_domain::types::User::default()));
         mock.expect_bind()
             .with(eq(lldap_domain_handlers::handler::BindRequest {
                 name: UserId::new("test"),

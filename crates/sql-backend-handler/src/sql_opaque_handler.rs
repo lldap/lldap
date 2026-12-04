@@ -321,7 +321,13 @@ impl OpaqueHandler for SqlOpaqueHandler {
         }
         let password_file =
             opaque::server::registration::get_password_file(request.registration_upload);
-        let now = chrono::Utc::now().naive_utc();
+        let minimum_advance = match self.sql_pool.get_database_backend() {
+            DbBackend::MySql => chrono::Duration::seconds(1),
+            _ => chrono::Duration::milliseconds(1),
+        };
+        let now = chrono::Utc::now()
+            .max(password_modified_at_snapshot + minimum_advance)
+            .naive_utc();
         let password_snapshot_matches = match self.sql_pool.get_database_backend() {
             // SQLite stores timestamps as text, with potentially different fractional formatting.
             DbBackend::Sqlite => sea_orm::sea_query::Expr::cust_with_values(
@@ -370,16 +376,14 @@ impl OpaqueHandler for SqlOpaqueHandler {
                     .to_string(),
             ));
         }
-        if initiator_is_password_reset {
-            model::JwtStorage::delete_many()
-                .filter(JwtStorageColumn::UserId.eq(&username))
-                .exec(&transaction)
-                .await?;
-            model::JwtRefreshStorage::delete_many()
-                .filter(JwtRefreshStorageColumn::UserId.eq(&username))
-                .exec(&transaction)
-                .await?;
-        }
+        model::JwtStorage::delete_many()
+            .filter(JwtStorageColumn::UserId.eq(&username))
+            .exec(&transaction)
+            .await?;
+        model::JwtRefreshStorage::delete_many()
+            .filter(JwtRefreshStorageColumn::UserId.eq(&username))
+            .exec(&transaction)
+            .await?;
         model::PasswordResetTokens::delete_many()
             .filter(PasswordResetTokensColumn::UserId.eq(&username))
             .exec(&transaction)
@@ -913,6 +917,43 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, DomainError::AuthenticationError(_)));
         attempt_login(&handler, "bob", "bob00").await.unwrap();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_password_change_advances_timestamp_even_if_clock_is_behind() -> Result<()> {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool.clone());
+        insert_user_no_password(&handler, "bob").await;
+        sql_pool
+            .execute(Statement::from_string(
+                DbBackend::Sqlite,
+                "UPDATE users SET password_modified_date = '2099-01-01 00:00:00.120' WHERE user_id = 'bob'",
+            ))
+            .await?;
+        let before = handler
+            .get_password_modified_date_for_user(UserId::new("bob"))
+            .await?
+            .unwrap();
+        let finish_request =
+            start_registration_transaction(&handler, "bob", "bob00", &self_credentials("bob"))
+                .await?;
+        handler
+            .registration_finish(finish_request.clone(), &self_credentials("bob"))
+            .await?;
+        let after = handler
+            .get_password_modified_date_for_user(UserId::new("bob"))
+            .await?
+            .unwrap();
+        assert!(after >= before + chrono::Duration::milliseconds(1));
+        assert!(
+            handler
+                .registration_finish(finish_request, &self_credentials("bob"))
+                .await
+                .is_err()
+        );
         Ok(())
     }
 

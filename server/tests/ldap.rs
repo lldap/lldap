@@ -4,7 +4,7 @@ use crate::common::{
     env,
     fixture::{LLDAPFixture, User, new_id},
 };
-use ldap3::{LdapConn, Scope, SearchEntry, SearchResult};
+use ldap3::{LdapConn, Mod, Scope, SearchEntry, SearchResult};
 use serial_test::file_serial;
 mod common;
 
@@ -100,6 +100,66 @@ fn admin_search() {
             .contains(format!("cn={admin_group_name},ou=groups,{base_dn}").as_str())
     );
     ldap.unbind().expect("failed to unbind ldap connection");
+}
+
+#[test]
+#[file_serial]
+fn password_change_revokes_existing_ldap_connection() {
+    let mut fixture = LLDAPFixture::new();
+    let username = new_id(Some("ldap-password-revocation-"));
+    fixture.load_state(&vec![User::new(&username, vec![])]);
+    let base_dn = env::base_dn();
+    let user_dn = format!("uid={username},ou=people,{base_dn}");
+    let mixed_case_dn = format!("UID={},OU=People,{}", username.to_uppercase(), base_dn);
+
+    let mut admin = LdapConn::new(&env::ldap_url()).unwrap();
+    admin
+        .simple_bind(
+            &format!("uid={},ou=people,{base_dn}", env::admin_dn()),
+            &env::admin_password(),
+        )
+        .unwrap()
+        .success()
+        .unwrap();
+    admin
+        .modify(
+            &mixed_case_dn,
+            vec![Mod::Replace(
+                "userPassword",
+                HashSet::from(["old-password"]),
+            )],
+        )
+        .unwrap()
+        .success()
+        .unwrap();
+    let mut user = LdapConn::new(&env::ldap_url()).unwrap();
+    user.simple_bind(&user_dn, "old-password")
+        .unwrap()
+        .success()
+        .unwrap();
+    admin
+        .modify(
+            &mixed_case_dn,
+            vec![Mod::Replace(
+                "userPassword",
+                HashSet::from(["new-password"]),
+            )],
+        )
+        .unwrap()
+        .success()
+        .unwrap();
+    assert!(
+        user.search(&user_dn, Scope::Base, "(objectClass=*)", vec!["uid"])
+            .is_err()
+    );
+    let mut new_connection = LdapConn::new(&env::ldap_url()).unwrap();
+    new_connection
+        .simple_bind(&user_dn, "new-password")
+        .unwrap()
+        .success()
+        .unwrap();
+    new_connection.unbind().unwrap();
+    admin.unbind().unwrap();
 }
 
 fn get_users_and_groups(results: SearchResult) -> HashMap<String, HashSet<String>> {

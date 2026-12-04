@@ -1064,12 +1064,14 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn test_password_change_preserves_sessions() {
+    async fn test_password_change_revokes_target_users_sessions() {
         let (handler, jwt_key, state) = setup_backend().await;
         insert_user(&handler, "bob").await;
+        insert_user(&handler, "john").await;
         let bob = UserId::new("bob");
         let bob_jwt = mint_jwt(&handler, &jwt_key, "bob").await;
         let other_jwt = mint_jwt(&handler, &jwt_key, "bob").await;
+        let john_jwt = mint_jwt(&handler, &jwt_key, "john").await;
         let (refresh, _) = handler.create_refresh_token(&bob).await.unwrap();
         let reset = handler.start_password_reset(&bob).await.unwrap().unwrap();
         let finish_request = stage_password_change(&handler, "bob", "new_password").await;
@@ -1083,20 +1085,22 @@ mod tests {
             .await;
         assert_eq!(response.status(), StatusCode::OK);
         assert!(response.response().cookies().all(|c| c.name() != "token"));
-        assert!(check_if_token_is_valid(&state, &bob_jwt).await.is_ok());
-        assert!(check_if_token_is_valid(&state, &other_jwt).await.is_ok());
+        assert!(check_if_token_is_valid(&state, &bob_jwt).await.is_err());
+        assert!(check_if_token_is_valid(&state, &other_jwt).await.is_err());
+        assert!(check_if_token_is_valid(&state, &john_jwt).await.is_ok());
         let response = actix_test::TestRequest::get()
             .uri("/auth/refresh")
             .insert_header(("refresh-token", format!("{refresh}+bob")))
             .send_request(&app)
             .await;
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert!(
             handler
                 .get_user_id_for_password_reset_token(&reset)
                 .await
                 .is_err()
         );
+        let new_bob_jwt = mint_jwt(&handler, &jwt_key, "bob").await;
         lldap_sql_backend_handler::register_password(
             &handler,
             &ValidationResults {
@@ -1109,8 +1113,8 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(check_if_token_is_valid(&state, &bob_jwt).await.is_ok());
-        assert!(check_if_token_is_valid(&state, &other_jwt).await.is_ok());
+        assert!(check_if_token_is_valid(&state, &new_bob_jwt).await.is_err());
+        assert!(check_if_token_is_valid(&state, &john_jwt).await.is_ok());
     }
 
     #[actix_web::test]
