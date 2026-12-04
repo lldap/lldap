@@ -84,11 +84,19 @@ impl UserOrGroupName {
     }
 }
 
+/// The value of the leftmost element of a DN, with the case it was written in.
+fn leftmost_value(dn: &str) -> Option<String> {
+    let mut elements = dn.split(',').next()?.split('=');
+    elements.next()?;
+    Some(elements.next()?.trim().to_string())
+}
+
 pub fn get_user_or_group_id_from_distinguished_name(
     dn: &str,
     base_tree: &[(String, String)],
 ) -> UserOrGroupName {
-    let parts = match parse_distinguished_name(dn) {
+    let lowercase_dn = dn.to_ascii_lowercase();
+    let parts = match parse_distinguished_name(&lowercase_dn) {
         Ok(p) => p,
         Err(e) => return UserOrGroupName::InvalidSyntax(e),
     };
@@ -98,10 +106,13 @@ pub fn get_user_or_group_id_from_distinguished_name(
         && parts[1].0 == "ou"
         && (parts[0].0 == "cn" || parts[0].0 == "uid")
     {
+        // Group names are compared without regard to case but stored as given,
+        // so keep the name the client sent rather than the folded copy.
+        let name = leftmost_value(dn).unwrap_or_else(|| parts[0].1.clone());
         if parts[1].1 == "groups" {
-            return UserOrGroupName::Group(GroupName::from(parts[0].1.clone()));
+            return UserOrGroupName::Group(GroupName::from(name));
         } else if parts[1].1 == "people" {
-            return UserOrGroupName::User(UserId::from(parts[0].1.clone()));
+            return UserOrGroupName::User(UserId::from(name));
         }
     }
     UserOrGroupName::UnexpectedFormat

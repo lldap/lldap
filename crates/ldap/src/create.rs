@@ -328,6 +328,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_create_user_with_mixed_case_dn() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_create_user()
+            .with(eq(CreateUserRequest {
+                user_id: UserId::new("bob"),
+                email: "".into(),
+                display_name: Some("Bob".to_string()),
+                ..Default::default()
+            }))
+            .times(1)
+            .return_once(|_| Ok(()));
+        let mut ldap_handler = setup_bound_admin_handler(mock).await;
+        let request = LdapAddRequest {
+            dn: "UID=Bob,OU=People,DC=Example,DC=COM".to_owned(),
+            attributes: vec![LdapPartialAttribute {
+                atype: "cn".to_owned(),
+                vals: vec![b"Bob".to_vec()],
+            }],
+        };
+        assert_eq!(
+            ldap_handler
+                .handle_ldap_message(LdapOp::AddRequest(request))
+                .await,
+            Some(vec![make_add_response(
+                LdapResultCode::Success,
+                String::new()
+            )])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_create_group_with_mixed_case_dn_keeps_display_name_case() {
+        let mut mock = MockTestBackendHandler::new();
+        // GroupName compares without regard to case, so check the raw string.
+        mock.expect_create_group()
+            .withf(|request| {
+                request.display_name.as_str() == "Engineering" && request.attributes.is_empty()
+            })
+            .times(1)
+            .return_once(|_| Ok(GroupId(1)));
+        let mut ldap_handler = setup_bound_admin_handler(mock).await;
+        let request = LdapAddRequest {
+            dn: "CN=Engineering,OU=Groups,DC=Example,DC=COM".to_owned(),
+            attributes: Vec::new(),
+        };
+        assert_eq!(
+            ldap_handler
+                .handle_ldap_message(LdapOp::AddRequest(request))
+                .await,
+            Some(vec![make_add_response(
+                LdapResultCode::Success,
+                String::new()
+            )])
+        );
+    }
+
+    #[tokio::test]
     async fn test_create_user_with_schema_attributes() {
         let mut mock = MockTestBackendHandler::new();
         mock.expect_get_schema().times(1).returning(|| {
