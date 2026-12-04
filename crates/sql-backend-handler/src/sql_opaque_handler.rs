@@ -28,6 +28,12 @@ enum SealedServerData {
     Registration(registration::ServerData),
 }
 
+#[derive(Clone, Copy)]
+enum ServerDataPurpose {
+    Login,
+    Registration,
+}
+
 fn open_server_data(
     secret_key: &orion::aead::SecretKey,
     encoded: &str,
@@ -68,9 +74,15 @@ fn passwords_match(
 }
 
 impl SqlBackendHandler {
-    fn get_orion_secret_key(&self) -> Result<orion::aead::SecretKey> {
+    fn get_orion_secret_key(&self, purpose: ServerDataPurpose) -> Result<orion::aead::SecretKey> {
+        let label = match purpose {
+            ServerDataPurpose::Login => b"lldap-opaque-server-data-v1\0login".as_slice(),
+            ServerDataPurpose::Registration => b"lldap-opaque-server-data-v1\0registration",
+        };
+        let master = orion::auth::SecretKey::from_slice(self.opaque_setup.keypair().private())?;
+        let derived = orion::auth::authenticate(&master, label)?;
         Ok(orion::aead::SecretKey::from_slice(
-            self.opaque_setup.keypair().private(),
+            derived.unprotected_as_bytes(),
         )?)
     }
 
@@ -181,7 +193,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
             request.login_start_request,
             &user_id,
         )?;
-        let secret_key = self.get_orion_secret_key()?;
+        let secret_key = self.get_orion_secret_key(ServerDataPurpose::Login)?;
         let server_data = SealedServerData::Login(login::ServerData {
             username: user_id,
             server_login: start_response.state,
@@ -197,7 +209,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
 
     #[instrument(skip_all, level = "debug", err)]
     async fn login_finish(&self, request: login::ClientLoginFinishRequest) -> Result<UserId> {
-        let secret_key = self.get_orion_secret_key()?;
+        let secret_key = self.get_orion_secret_key(ServerDataPurpose::Login)?;
         let SealedServerData::Login(login::ServerData {
             username,
             server_login,
@@ -251,7 +263,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
             request.registration_start_request,
             &request.username,
         )?;
-        let secret_key = self.get_orion_secret_key()?;
+        let secret_key = self.get_orion_secret_key(ServerDataPurpose::Registration)?;
         let server_data = SealedServerData::Registration(registration::ServerData {
             username: request.username,
             initiator: validation_results.user.clone(),
@@ -272,7 +284,7 @@ impl OpaqueHandler for SqlOpaqueHandler {
         request: registration::ClientRegistrationFinishRequest,
         validation_results: &ValidationResults,
     ) -> Result<()> {
-        let secret_key = self.get_orion_secret_key()?;
+        let secret_key = self.get_orion_secret_key(ServerDataPurpose::Registration)?;
         let SealedServerData::Registration(registration::ServerData {
             username,
             initiator,
@@ -536,6 +548,19 @@ mod tests {
                 login_start_request: client_start.message,
             })
             .await?;
+        let SealedServerData::Login(server_data) = open_server_data(
+            &handler.get_orion_secret_key(ServerDataPurpose::Login)?,
+            &response.server_data,
+        )?
+        else {
+            panic!("Expected login server data");
+        };
+        assert_eq!(
+            server_data.password_modified_at_snapshot,
+            handler
+                .get_password_modified_date_for_user(UserId::new("bob"))
+                .await?
+        );
         let client_finish =
             opaque::client::login::finish_login(client_start.state, response.credential_response)?;
         let login_request = login::ClientLoginFinishRequest {
@@ -554,7 +579,7 @@ mod tests {
         wrong_login.server_data = registration_request.server_data.clone();
         assert!(matches!(
             handler.login_finish(wrong_login).await,
-            Err(DomainError::AuthenticationError(_))
+            Err(DomainError::UnknownCryptoError(_))
         ));
         let mut wrong_registration = registration_request.clone();
         wrong_registration.server_data = login_request.server_data.clone();
@@ -562,26 +587,62 @@ mod tests {
             handler
                 .registration_finish(wrong_registration, &self_credentials("bob"))
                 .await,
-            Err(DomainError::AuthenticationError(_))
+            Err(DomainError::UnknownCryptoError(_))
         ));
 
-        let secret_key = handler.get_orion_secret_key()?;
-        let append_trailing_byte = |encoded: &str| -> Result<String> {
+        let login_key = handler.get_orion_secret_key(ServerDataPurpose::Login)?;
+        let registration_key = handler.get_orion_secret_key(ServerDataPurpose::Registration)?;
+        let reseal = |encoded: &str,
+                      source_key: &orion::aead::SecretKey,
+                      target_key: &orion::aead::SecretKey,
+                      append_byte: bool|
+         -> Result<String> {
             let encrypted = base64::engine::general_purpose::STANDARD.decode(encoded)?;
-            let mut plaintext = orion::aead::open(&secret_key, &encrypted)?;
-            plaintext.push(0);
+            let mut plaintext = orion::aead::open(source_key, &encrypted)?;
+            if append_byte {
+                plaintext.push(0);
+            }
             Ok(base64::engine::general_purpose::STANDARD
-                .encode(orion::aead::seal(&secret_key, &plaintext)?))
+                .encode(orion::aead::seal(target_key, &plaintext)?))
         };
+        let mut wrong_login = login_request.clone();
+        wrong_login.server_data = reseal(
+            &registration_request.server_data,
+            &registration_key,
+            &login_key,
+            false,
+        )?;
+        assert!(matches!(
+            handler.login_finish(wrong_login).await,
+            Err(DomainError::AuthenticationError(_))
+        ));
+        let mut wrong_registration = registration_request.clone();
+        wrong_registration.server_data = reseal(
+            &login_request.server_data,
+            &login_key,
+            &registration_key,
+            false,
+        )?;
+        assert!(matches!(
+            handler
+                .registration_finish(wrong_registration, &self_credentials("bob"))
+                .await,
+            Err(DomainError::AuthenticationError(_))
+        ));
         let mut trailing_login = login_request.clone();
-        trailing_login.server_data = append_trailing_byte(&login_request.server_data)?;
+        trailing_login.server_data =
+            reseal(&login_request.server_data, &login_key, &login_key, true)?;
         assert!(matches!(
             handler.login_finish(trailing_login).await,
             Err(DomainError::BinarySerializationError(_))
         ));
         let mut trailing_registration = registration_request.clone();
-        trailing_registration.server_data =
-            append_trailing_byte(&registration_request.server_data)?;
+        trailing_registration.server_data = reseal(
+            &registration_request.server_data,
+            &registration_key,
+            &registration_key,
+            true,
+        )?;
         assert!(matches!(
             handler
                 .registration_finish(trailing_registration, &self_credentials("bob"))
@@ -899,8 +960,7 @@ mod tests {
         let finish_request =
             start_registration_transaction(&handler, "bob", "bob00", &self_credentials("bob"))
                 .await?;
-        let secret_key =
-            orion::aead::SecretKey::from_slice(handler.opaque_setup.keypair().private())?;
+        let secret_key = handler.get_orion_secret_key(ServerDataPurpose::Registration)?;
         let server_data = SealedServerData::Registration(registration::ServerData {
             username: UserId::new("bob"),
             initiator: UserId::new("bob"),
