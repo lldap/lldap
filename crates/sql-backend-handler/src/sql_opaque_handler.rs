@@ -1,6 +1,7 @@
 use crate::SqlBackendHandler;
 use async_trait::async_trait;
 use base64::Engine;
+use bincode::Options;
 use lldap_access_control::can_change_password;
 use lldap_auth::{access_control::CredentialScope, opaque};
 use lldap_domain::types::UserId;
@@ -20,6 +21,24 @@ use secstr::SecUtf8;
 use tracing::{debug, info, instrument, warn};
 
 type SqlOpaqueHandler = SqlBackendHandler;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum SealedServerData {
+    Login(login::ServerData),
+    Registration(registration::ServerData),
+}
+
+fn open_server_data(
+    secret_key: &orion::aead::SecretKey,
+    encoded: &str,
+) -> Result<SealedServerData> {
+    let encrypted = base64::engine::general_purpose::STANDARD.decode(encoded)?;
+    let plaintext = orion::aead::open(secret_key, &encrypted)?;
+    Ok(bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .reject_trailing_bytes()
+        .deserialize(&plaintext)?)
+}
 
 #[instrument(skip_all, level = "debug", err, fields(username = %username.as_str()))]
 fn passwords_match(
@@ -163,11 +182,11 @@ impl OpaqueHandler for SqlOpaqueHandler {
             &user_id,
         )?;
         let secret_key = self.get_orion_secret_key()?;
-        let server_data = login::ServerData {
+        let server_data = SealedServerData::Login(login::ServerData {
             username: user_id,
             server_login: start_response.state,
             password_modified_at_snapshot,
-        };
+        });
         let encrypted_state = orion::aead::seal(&secret_key, &bincode::serialize(&server_data)?)?;
 
         Ok(login::ServerLoginStartResponse {
@@ -179,14 +198,16 @@ impl OpaqueHandler for SqlOpaqueHandler {
     #[instrument(skip_all, level = "debug", err)]
     async fn login_finish(&self, request: login::ClientLoginFinishRequest) -> Result<UserId> {
         let secret_key = self.get_orion_secret_key()?;
-        let login::ServerData {
+        let SealedServerData::Login(login::ServerData {
             username,
             server_login,
             password_modified_at_snapshot,
-        } = bincode::deserialize(&orion::aead::open(
-            &secret_key,
-            &base64::engine::general_purpose::STANDARD.decode(&request.server_data)?,
-        )?)?;
+        }) = open_server_data(&secret_key, &request.server_data)?
+        else {
+            return Err(DomainError::AuthenticationError(
+                "Invalid server data for login".to_string(),
+            ));
+        };
         // Finish the login: this makes sure the client data is correct, and gives a session key we
         // don't need.
         match opaque::server::login::finish_login(server_login, request.credential_finalization) {
@@ -231,13 +252,13 @@ impl OpaqueHandler for SqlOpaqueHandler {
             &request.username,
         )?;
         let secret_key = self.get_orion_secret_key()?;
-        let server_data = registration::ServerData {
+        let server_data = SealedServerData::Registration(registration::ServerData {
             username: request.username,
             initiator: validation_results.user.clone(),
             initiator_is_password_reset: validation_results.scope == CredentialScope::PasswordReset,
             expires_at: registration_transaction_expiry(),
             password_modified_at_snapshot,
-        };
+        });
         let encrypted_state = orion::aead::seal(&secret_key, &bincode::serialize(&server_data)?)?;
         Ok(registration::ServerRegistrationStartResponse {
             server_data: base64::engine::general_purpose::STANDARD.encode(encrypted_state),
@@ -252,16 +273,18 @@ impl OpaqueHandler for SqlOpaqueHandler {
         validation_results: &ValidationResults,
     ) -> Result<()> {
         let secret_key = self.get_orion_secret_key()?;
-        let registration::ServerData {
+        let SealedServerData::Registration(registration::ServerData {
             username,
             initiator,
             initiator_is_password_reset,
             expires_at,
             password_modified_at_snapshot,
-        } = bincode::deserialize(&orion::aead::open(
-            &secret_key,
-            &base64::engine::general_purpose::STANDARD.decode(&request.server_data)?,
-        )?)?;
+        }) = open_server_data(&secret_key, &request.server_data)?
+        else {
+            return Err(DomainError::AuthenticationError(
+                "Invalid server data for registration".to_string(),
+            ));
+        };
         if chrono::Utc::now() >= expires_at {
             return Err(DomainError::AuthenticationError(
                 "Registration request expired; restart the password change".to_string(),
@@ -496,6 +519,81 @@ mod tests {
             .await
             .unwrap_err();
         attempt_login(&backend_handler, "bob", "bob00").await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_finish_rejects_wrong_server_data_and_trailing_bytes() -> Result<()> {
+        let sql_pool = get_initialized_db().await;
+        let handler = SqlBackendHandler::new(generate_random_private_key(), sql_pool);
+        insert_user(&handler, "bob", "old_password").await;
+
+        let mut rng = rand::rngs::OsRng;
+        let client_start = opaque::client::login::start_login("old_password", &mut rng)?;
+        let response = handler
+            .login_start(login::ClientLoginStartRequest {
+                username: UserId::new("bob"),
+                login_start_request: client_start.message,
+            })
+            .await?;
+        let client_finish =
+            opaque::client::login::finish_login(client_start.state, response.credential_response)?;
+        let login_request = login::ClientLoginFinishRequest {
+            server_data: response.server_data,
+            credential_finalization: client_finish.message,
+        };
+        let registration_request = start_registration_transaction(
+            &handler,
+            "bob",
+            "new_password",
+            &self_credentials("bob"),
+        )
+        .await?;
+
+        let mut wrong_login = login_request.clone();
+        wrong_login.server_data = registration_request.server_data.clone();
+        assert!(matches!(
+            handler.login_finish(wrong_login).await,
+            Err(DomainError::AuthenticationError(_))
+        ));
+        let mut wrong_registration = registration_request.clone();
+        wrong_registration.server_data = login_request.server_data.clone();
+        assert!(matches!(
+            handler
+                .registration_finish(wrong_registration, &self_credentials("bob"))
+                .await,
+            Err(DomainError::AuthenticationError(_))
+        ));
+
+        let secret_key = handler.get_orion_secret_key()?;
+        let append_trailing_byte = |encoded: &str| -> Result<String> {
+            let encrypted = base64::engine::general_purpose::STANDARD.decode(encoded)?;
+            let mut plaintext = orion::aead::open(&secret_key, &encrypted)?;
+            plaintext.push(0);
+            Ok(base64::engine::general_purpose::STANDARD
+                .encode(orion::aead::seal(&secret_key, &plaintext)?))
+        };
+        let mut trailing_login = login_request.clone();
+        trailing_login.server_data = append_trailing_byte(&login_request.server_data)?;
+        assert!(matches!(
+            handler.login_finish(trailing_login).await,
+            Err(DomainError::BinarySerializationError(_))
+        ));
+        let mut trailing_registration = registration_request.clone();
+        trailing_registration.server_data =
+            append_trailing_byte(&registration_request.server_data)?;
+        assert!(matches!(
+            handler
+                .registration_finish(trailing_registration, &self_credentials("bob"))
+                .await,
+            Err(DomainError::BinarySerializationError(_))
+        ));
+
+        handler.login_finish(login_request).await?;
+        handler
+            .registration_finish(registration_request, &self_credentials("bob"))
+            .await?;
+        attempt_login(&handler, "bob", "new_password").await?;
         Ok(())
     }
 
@@ -803,13 +901,13 @@ mod tests {
                 .await?;
         let secret_key =
             orion::aead::SecretKey::from_slice(handler.opaque_setup.keypair().private())?;
-        let server_data = registration::ServerData {
+        let server_data = SealedServerData::Registration(registration::ServerData {
             username: UserId::new("bob"),
             initiator: UserId::new("bob"),
             initiator_is_password_reset: false,
             expires_at: chrono::Utc.timestamp_opt(0, 0).unwrap(),
             password_modified_at_snapshot: chrono::Utc.timestamp_opt(0, 0).unwrap(),
-        };
+        });
         let encrypted_state = orion::aead::seal(&secret_key, &bincode::serialize(&server_data)?)?;
         let expired_request = registration::ClientRegistrationFinishRequest {
             server_data: base64::engine::general_purpose::STANDARD.encode(encrypted_state),
