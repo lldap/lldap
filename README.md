@@ -87,6 +87,10 @@ It's possible to install lldap from OCI images ([docker](docs/install.md#with-do
 
 Building [from source](docs/install.md#from-source) and [cross-compiling](docs/install.md#cross-compilation) to a different hardware architecture is also supported.
 
+You can also deploy it on your own server with Appdonia:
+
+[![Deploy on Appdonia](https://appdonia.com/images/badges/deploy-on-appdonia.svg)](https://appdonia.com/self-host/lldap)
+
 ## Usage
 
 The simplest way to use LLDAP is through the web front-end. There you can
