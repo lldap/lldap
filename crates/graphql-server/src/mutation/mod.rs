@@ -555,7 +555,7 @@ mod tests {
         DefaultScalarValue, EmptySubscription, GraphQLType, InputValue, RootNode, Variables,
         execute, graphql_value,
     };
-    use lldap_auth::access_control::{Permission, ValidationResults};
+    use lldap_auth::access_control::{CredentialScope, Permission, ValidationResults};
     use lldap_domain::types::{AttributeName, AttributeType};
     use lldap_test_utils::MockTestBackendHandler;
     use mockall::predicate::eq;
@@ -596,6 +596,7 @@ mod tests {
             ValidationResults {
                 user: UserId::new("bob"),
                 permission: Permission::Admin,
+                scope: CredentialScope::Full,
             },
         );
         let vars = Variables::from([
@@ -641,6 +642,7 @@ mod tests {
             ValidationResults {
                 user: UserId::new("bob"),
                 permission: Permission::Admin,
+                scope: CredentialScope::Full,
             },
         );
         let vars = Variables::from([
@@ -701,6 +703,7 @@ mod tests {
             ValidationResults {
                 user: UserId::new("bob"),
                 permission: Permission::Admin,
+                scope: CredentialScope::Full,
             },
         );
         let vars = Variables::from([
@@ -746,6 +749,7 @@ mod tests {
             ValidationResults {
                 user: UserId::new("bob"),
                 permission: Permission::Admin,
+                scope: CredentialScope::Full,
             },
         );
         let vars = Variables::from([
