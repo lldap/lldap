@@ -266,7 +266,7 @@ impl App {
             },
             AppRoute::ChangePassword { user_id } => match Self::decode_user_id(user_id) {
                 Some(decoded_id) => html! {
-                    <ChangePasswordForm username={decoded_id} is_admin={is_admin} />
+                    <ChangePasswordForm username={decoded_id} is_admin={is_admin} on_logged_out={link.callback(|_| Msg::Logout)} />
                 },
                 None => html! { <Redirect to={AppRoute::Login} /> },
             },

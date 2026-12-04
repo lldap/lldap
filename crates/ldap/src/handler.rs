@@ -2,7 +2,7 @@ use crate::{
     compare,
     core::{
         error::{LdapError, LdapResult},
-        utils::LdapInfo,
+        utils::{LdapInfo, get_user_id_from_distinguished_name},
     },
     create, delete, modify,
     password::{self, do_password_modification},
@@ -18,8 +18,13 @@ use ldap3_proto::proto::{
 };
 use lldap_access_control::AccessControlledBackendHandler;
 use lldap_auth::access_control::ValidationResults;
-use lldap_domain::public_schema::PublicSchema;
-use lldap_domain_handlers::handler::{BackendHandler, LoginHandler, ReadSchemaBackendHandler};
+use lldap_domain::{
+    public_schema::PublicSchema,
+    types::{UserId, Uuid},
+};
+use lldap_domain_handlers::handler::{
+    BackendHandler, LoginHandler, ReadSchemaBackendHandler, UserBackendHandler,
+};
 use lldap_opaque_handler::OpaqueHandler;
 use tracing::{debug, instrument};
 
@@ -58,6 +63,7 @@ pub(crate) fn make_modify_response(code: LdapResultCode, message: String) -> Lda
 
 pub struct LdapHandler<Backend> {
     user_info: Option<ValidationResults>,
+    password_version: Option<(Uuid, chrono::NaiveDateTime)>,
     backend_handler: AccessControlledBackendHandler<Backend>,
     ldap_info: &'static LdapInfo,
     session_uuid: uuid::Uuid,
@@ -94,6 +100,7 @@ impl<Backend: BackendHandler + LoginHandler + OpaqueHandler> LdapHandler<Backend
     ) -> Self {
         Self {
             user_info: None,
+            password_version: None,
             backend_handler,
             ldap_info,
             session_uuid,
@@ -119,6 +126,18 @@ impl<Backend: BackendHandler + LoginHandler + OpaqueHandler> LdapHandler<Backend
                 "No user currently bound".to_string(),
             )]),
         }
+    }
+
+    async fn get_password_version(
+        &self,
+        user_id: &UserId,
+    ) -> lldap_domain_model::error::Result<(Uuid, chrono::NaiveDateTime)> {
+        let user = UserBackendHandler::get_user_details(
+            self.backend_handler.unsafe_get_handler(),
+            user_id,
+        )
+        .await?;
+        Ok((user.uuid, user.password_modified_date))
     }
 
     pub async fn do_search_or_dse(&self, request: &LdapSearchRequest) -> LdapResult<Vec<LdapOp>> {
@@ -167,19 +186,39 @@ impl<Backend: BackendHandler + LoginHandler + OpaqueHandler> LdapHandler<Backend
     #[instrument(skip_all, level = "debug", fields(dn = %request.dn))]
     pub async fn do_bind(&mut self, request: &LdapBindRequest) -> Vec<LdapOp> {
         self.user_info = None;
+        self.password_version = None;
+        let initial_version = match get_user_id_from_distinguished_name(
+            &request.dn.to_ascii_lowercase(),
+            &self.ldap_info.base_dn,
+            &self.ldap_info.base_dn_str,
+        ) {
+            Ok(user_id) => self.get_password_version(&user_id).await.ok(),
+            Err(_) => None,
+        };
         let (code, message) =
             match password::do_bind(self.ldap_info, request, self.get_login_handler()).await {
-                Ok(user_id) => match self.backend_handler.get_permissions_for_user(user_id).await {
-                    Ok(user_info) => {
-                        self.user_info = Some(user_info);
-                        debug!("Success!");
-                        (LdapResultCode::Success, "".to_string())
+                Ok(user_id) => {
+                    let current_version = self.get_password_version(&user_id).await.ok();
+                    if initial_version.is_none() || initial_version != current_version {
+                        (
+                            LdapResultCode::OperationsError,
+                            "Could not verify user credentials".to_string(),
+                        )
+                    } else {
+                        match self.backend_handler.get_permissions_for_user(user_id).await {
+                            Ok(user_info) => {
+                                self.user_info = Some(user_info);
+                                self.password_version = current_version;
+                                debug!("Success!");
+                                (LdapResultCode::Success, "".to_string())
+                            }
+                            Err(_) => (
+                                LdapResultCode::OperationsError,
+                                "Could not load user permissions".to_string(),
+                            ),
+                        }
                     }
-                    Err(_) => (
-                        LdapResultCode::OperationsError,
-                        "Could not load user permissions".to_string(),
-                    ),
-                },
+                }
                 Err(err) => (err.code, err.message),
             };
         vec![LdapOp::BindResponse(LdapBindResponse {
@@ -299,6 +338,25 @@ impl<Backend: BackendHandler + LoginHandler + OpaqueHandler> LdapHandler<Backend
     }
 
     pub async fn handle_ldap_message(&mut self, ldap_op: LdapOp) -> Option<Vec<LdapOp>> {
+        if !matches!(ldap_op, LdapOp::BindRequest(_) | LdapOp::UnbindRequest)
+            && let Some(user_info) = &self.user_info
+        {
+            let user_id = user_info.user.clone();
+            if self.get_password_version(&user_id).await.ok() != self.password_version {
+                self.user_info = None;
+                self.password_version = None;
+                return None;
+            } else {
+                self.user_info = self
+                    .backend_handler
+                    .get_permissions_for_user(user_id)
+                    .await
+                    .ok();
+                if self.user_info.is_none() {
+                    self.password_version = None;
+                }
+            }
+        }
         Some(match ldap_op {
             LdapOp::BindRequest(request) => self.do_bind(&request).await,
             LdapOp::SearchRequest(request) => self
@@ -314,6 +372,7 @@ impl<Backend: BackendHandler + LoginHandler + OpaqueHandler> LdapHandler<Backend
                         .unwrap_or("<not bound>"),
                 );
                 self.user_info = None;
+                self.password_version = None;
                 // No need to notify on unbind (per rfc4511)
                 return None;
             }
@@ -383,6 +442,9 @@ pub mod tests {
         mut mock: MockTestBackendHandler,
         group: &str,
     ) -> LdapHandler<MockTestBackendHandler> {
+        mock.expect_get_user_details()
+            .with(eq(UserId::new("test")))
+            .returning(|_| Ok(User::default()));
         mock.expect_bind()
             .with(eq(BindRequest {
                 name: UserId::new("test"),
@@ -392,11 +454,11 @@ pub mod tests {
         let group = group.to_string();
         mock.expect_get_user_groups()
             .with(eq(UserId::new("test")))
-            .return_once(|_| {
+            .returning(move |_| {
                 let mut set = HashSet::new();
                 set.insert(GroupDetails {
                     group_id: GroupId(42),
-                    display_name: group.into(),
+                    display_name: group.clone().into(),
                     creation_date: chrono::Utc.timestamp_opt(42, 42).unwrap().naive_utc(),
                     uuid: uuid!("a1a2a3a4b1b2c1c2d1d2d3d4d5d6d7d8"),
                     attributes: Vec::new(),
@@ -463,6 +525,9 @@ pub mod tests {
     #[tokio::test]
     async fn test_failed_rebind_clears_previous_authorization() {
         let mut mock = MockTestBackendHandler::new();
+        mock.expect_get_user_details()
+            .with(eq(UserId::new("other")))
+            .returning(|_| Ok(User::default()));
         mock.expect_bind()
             .with(eq(BindRequest {
                 name: UserId::new("other"),
@@ -509,6 +574,8 @@ pub mod tests {
     async fn test_bind_fails_when_permissions_cannot_be_loaded() {
         let mut mock = MockTestBackendHandler::new();
         mock.expect_bind().return_once(|_| Ok(()));
+        mock.expect_get_user_details()
+            .returning(|_| Ok(User::default()));
         mock.expect_get_user_groups().return_once(|_| {
             Err(lldap_domain_model::error::DomainError::InternalError(
                 "backend unavailable".to_string(),
@@ -528,6 +595,129 @@ pub mod tests {
         assert!(handler.user_info.is_none());
     }
 
+    #[tokio::test]
+    async fn test_bound_session_refreshes_permissions_and_rejects_deleted_user() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_bind().return_once(|_| Ok(()));
+        mock.expect_get_user_details()
+            .returning(|_| Ok(User::default()));
+        let mut calls = 0;
+        mock.expect_get_user_groups().returning(move |_| {
+            calls += 1;
+            match calls {
+                1 => Ok(HashSet::from([GroupDetails {
+                    group_id: GroupId(1),
+                    display_name: "lldap_admin".into(),
+                    creation_date: chrono::Utc.timestamp_opt(42, 0).unwrap().naive_utc(),
+                    uuid: uuid!("a1a2a3a4b1b2c1c2d1d2d3d4d5d6d7d8"),
+                    attributes: Vec::new(),
+                    modified_date: chrono::Utc.timestamp_opt(42, 0).unwrap().naive_utc(),
+                }])),
+                2 => Ok(HashSet::new()),
+                _ => Err(lldap_domain_model::error::DomainError::EntityNotFound(
+                    "test".to_string(),
+                )),
+            }
+        });
+        let mut handler = LdapHandler::new_for_tests(mock, "dc=example,dc=com");
+        assert_eq!(
+            handler
+                .do_bind(&LdapBindRequest {
+                    dn: "uid=test,ou=people,dc=example,dc=com".to_string(),
+                    cred: LdapBindCred::Simple("pass".to_string()),
+                })
+                .await,
+            make_bind_success()
+        );
+        assert!(handler.user_info.as_ref().unwrap().is_admin());
+        let response = handler
+            .handle_ldap_message(LdapOp::DelRequest(
+                "uid=other,ou=people,dc=example,dc=com".to_string(),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            &response[0],
+            LdapOp::DelResponse(result) if result.code == LdapResultCode::InsufficentAccessRights
+        ));
+        assert!(!handler.user_info.as_ref().unwrap().is_admin());
+        let response = handler
+            .handle_ldap_message(LdapOp::ExtendedRequest(LdapWhoamiRequest {}.into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            response,
+            vec![make_extended_response(
+                LdapResultCode::Success,
+                String::new(),
+            )]
+        );
+        assert!(handler.user_info.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_password_change_revokes_bound_ldap_session() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_bind().return_once(|_| Ok(()));
+        mock.expect_get_user_groups()
+            .returning(|_| Ok(HashSet::new()));
+        let mut calls = 0;
+        mock.expect_get_user_details().returning(move |_| {
+            calls += 1;
+            let mut user = User::default();
+            if calls >= 4 {
+                user.password_modified_date += chrono::Duration::milliseconds(1);
+            }
+            Ok(user)
+        });
+        let mut handler = LdapHandler::new_for_tests(mock, "dc=example,dc=com");
+        assert_eq!(
+            handler
+                .do_bind(&LdapBindRequest {
+                    dn: "uid=test,ou=people,dc=example,dc=com".to_string(),
+                    cred: LdapBindCred::Simple("pass".to_string()),
+                })
+                .await,
+            make_bind_success()
+        );
+        let whoami = || LdapOp::ExtendedRequest(LdapWhoamiRequest {}.into());
+        assert_eq!(
+            handler.handle_ldap_message(whoami()).await.unwrap(),
+            vec![make_extended_response(
+                LdapResultCode::Success,
+                "dn:uid=test,ou=people,dc=example,dc=com".to_string(),
+            )]
+        );
+        assert!(handler.handle_ldap_message(whoami()).await.is_none());
+        assert!(handler.user_info.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_password_changed_during_bind_is_rejected() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_bind().return_once(|_| Ok(()));
+        let mut calls = 0;
+        mock.expect_get_user_details().returning(move |_| {
+            calls += 1;
+            let mut user = User::default();
+            if calls > 1 {
+                user.password_modified_date += chrono::Duration::milliseconds(1);
+            }
+            Ok(user)
+        });
+        let mut handler = LdapHandler::new_for_tests(mock, "dc=example,dc=com");
+        let response = handler
+            .do_bind(&LdapBindRequest {
+                dn: "uid=test,ou=people,dc=example,dc=com".to_string(),
+                cred: LdapBindCred::Simple("pass".to_string()),
+            })
+            .await;
+        assert!(matches!(
+            &response[0],
+            LdapOp::BindResponse(r) if r.res.code == LdapResultCode::OperationsError
+        ));
+        assert!(handler.user_info.is_none());
+    }
 
     #[tokio::test]
     async fn test_hidden_attributes_are_not_disclosed_by_search_or_compare() {
