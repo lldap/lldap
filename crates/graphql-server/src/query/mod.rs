@@ -171,7 +171,7 @@ mod tests {
         DefaultScalarValue, EmptyMutation, EmptySubscription, GraphQLType, RootNode, Variables,
         execute, graphql_value,
     };
-    use lldap_auth::access_control::{Permission, ValidationResults};
+    use lldap_auth::access_control::{CredentialScope, Permission, ValidationResults};
     use lldap_domain::schema::AttributeSchema as DomainAttributeSchema;
     use lldap_domain::types::{Attribute as DomainAttribute, GroupDetails, User as DomainUser};
     use lldap_domain::{
@@ -326,6 +326,7 @@ mod tests {
             ValidationResults {
                 user: UserId::new("admin"),
                 permission: Permission::Admin,
+                scope: CredentialScope::Full,
             },
         );
 
@@ -426,6 +427,7 @@ mod tests {
             ValidationResults {
                 user: UserId::new("admin"),
                 permission: Permission::Admin,
+                scope: CredentialScope::Full,
             },
         );
 
@@ -489,6 +491,7 @@ mod tests {
             ValidationResults {
                 user: UserId::new("admin"),
                 permission: Permission::Admin,
+                scope: CredentialScope::Full,
             },
         );
 
@@ -538,6 +541,7 @@ mod tests {
             ValidationResults {
                 user: UserId::new("bob"),
                 permission: Permission::Regular,
+                scope: CredentialScope::Full,
             },
         );
 

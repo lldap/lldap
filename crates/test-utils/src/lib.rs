@@ -16,7 +16,7 @@ use lldap_domain_handlers::handler::{
     UserBackendHandler, UserListerBackendHandler, UserRequestFilter,
 };
 use lldap_domain_model::error::Result;
-use lldap_opaque_handler::{OpaqueHandler, login, registration};
+use lldap_opaque_handler::{OpaqueHandler, ValidationResults, login, registration};
 use std::collections::HashSet;
 
 mockall::mock! {
@@ -79,11 +79,13 @@ mockall::mock! {
         async fn login_finish(&self, request: login::ClientLoginFinishRequest) -> Result<UserId>;
         async fn registration_start(
             &self,
-            request: registration::ClientRegistrationStartRequest
+            request: registration::ClientRegistrationStartRequest,
+            validation_results: &ValidationResults
         ) -> Result<registration::ServerRegistrationStartResponse>;
         async fn registration_finish(
             &self,
-            request: registration::ClientRegistrationFinishRequest
+            request: registration::ClientRegistrationFinishRequest,
+            validation_results: &ValidationResults
         ) -> Result<()>;
     }
 }

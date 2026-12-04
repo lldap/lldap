@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use lldap_auth::access_control::{Permission, ValidationResults};
+use lldap_auth::access_control::{CredentialScope, Permission, ValidationResults};
 use lldap_domain::{
     public_schema::PublicSchema,
     requests::{
@@ -26,6 +26,19 @@ pub trait UserReadableBackendHandler: ReadSchemaBackendHandler {
     async fn get_user_details(&self, user_id: &UserId) -> Result<User>;
     async fn get_user_groups(&self, user_id: &UserId) -> Result<HashSet<GroupDetails>>;
     async fn get_schema(&self) -> Result<PublicSchema>;
+}
+
+pub async fn can_change_password(
+    handler: &impl UserReadableBackendHandler,
+    validation_result: &ValidationResults,
+    user_id: &UserId,
+) -> Result<bool> {
+    let target_is_admin = handler
+        .get_user_groups(user_id)
+        .await?
+        .iter()
+        .any(|g| g.display_name == "lldap_admin".into());
+    Ok(validation_result.can_change_password(user_id, target_is_admin))
 }
 
 #[async_trait]
@@ -249,6 +262,7 @@ impl<Handler: BackendHandler> AccessControlledBackendHandler<Handler> {
         let is_in_group = |name: GroupName| groups.clone().any(|g| *g.as_ref() == name);
         ValidationResults {
             user: user_id,
+            scope: CredentialScope::Full,
             permission: if is_in_group("lldap_admin".into()) {
                 Permission::Admin
             } else if is_in_group("lldap_password_manager".into()) {

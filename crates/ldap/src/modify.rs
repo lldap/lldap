@@ -7,7 +7,7 @@ use crate::{
     password::{self},
 };
 use ldap3_proto::proto::{LdapModify, LdapModifyRequest, LdapModifyType, LdapOp, LdapResultCode};
-use lldap_access_control::UserReadableBackendHandler;
+use lldap_access_control::{UserReadableBackendHandler, can_change_password};
 use lldap_auth::access_control::ValidationResults;
 use lldap_domain::types::UserId;
 use lldap_opaque_handler::OpaqueHandler;
@@ -16,7 +16,7 @@ async fn handle_modify_change(
     opaque_handler: &impl OpaqueHandler,
     user_id: UserId,
     credentials: &ValidationResults,
-    user_is_admin: bool,
+    password_change_allowed: bool,
     change: &LdapModify,
 ) -> LdapResult<()> {
     if !change
@@ -33,7 +33,7 @@ async fn handle_modify_change(
             ),
         });
     }
-    if !credentials.can_change_password(&user_id, user_is_admin) {
+    if !password_change_allowed {
         return Err(LdapError {
             code: LdapResultCode::InsufficentAccessRights,
             message: format!(
@@ -43,7 +43,7 @@ async fn handle_modify_change(
         });
     }
     if let [value] = &change.modification.vals.as_slice() {
-        password::change_password(opaque_handler, user_id, value)
+        password::change_password(opaque_handler, credentials, user_id, value)
             .await
             .map_err(|e| LdapError {
                 code: LdapResultCode::Other,
@@ -76,34 +76,32 @@ where
     UserBackendHandler: UserReadableBackendHandler + 'cred,
 {
     match get_user_id_from_distinguished_name(
-        &request.dn,
+        &request.dn.to_ascii_lowercase(),
         &ldap_info.base_dn,
         &ldap_info.base_dn_str,
     ) {
         Ok(uid) => {
-            let user_is_admin = get_readable_handler(credentials, uid.clone())
-                .ok_or_else(|| LdapError {
+            let readable_handler =
+                get_readable_handler(credentials, uid.clone()).ok_or_else(|| LdapError {
                     code: LdapResultCode::InsufficentAccessRights,
                     message: format!(
                         "User `{}` cannot modify user `{}`",
                         credentials.user.as_str(),
                         uid.as_str()
                     ),
-                })?
-                .get_user_groups(&uid)
+                })?;
+            let password_change_allowed = can_change_password(readable_handler, credentials, &uid)
                 .await
                 .map_err(|e| LdapError {
                     code: LdapResultCode::OperationsError,
                     message: format!("Internal error while requesting user's groups: {e:#?}"),
-                })?
-                .iter()
-                .any(|g| g.display_name == "lldap_admin".into());
+                })?;
             for change in &request.changes {
                 handle_modify_change(
                     opaque_handler,
                     uid.clone(),
                     credentials,
-                    user_is_admin,
+                    password_change_allowed,
                     change,
                 )
                 .await?
@@ -203,6 +201,20 @@ mod tests {
         expect_password_change(&mut mock, "bob");
         let ldap_handler = setup_bound_admin_handler(mock).await;
         let request = make_password_modify_request("bob");
+        assert_eq!(
+            ldap_handler.do_modify_request(&request).await,
+            make_modify_success_response()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_modify_password_with_mixed_case_dn() {
+        let mut mock = MockTestBackendHandler::new();
+        setup_target_user_groups(&mut mock, "bob", Vec::new());
+        expect_password_change(&mut mock, "bob");
+        let ldap_handler = setup_bound_admin_handler(mock).await;
+        let mut request = make_password_modify_request("Bob");
+        request.dn = "UID=Bob,OU=People,DC=Example,DC=COM".to_string();
         assert_eq!(
             ldap_handler.do_modify_request(&request).await,
             make_modify_success_response()

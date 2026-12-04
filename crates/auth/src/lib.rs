@@ -17,6 +17,7 @@ pub mod login {
     pub struct ServerData {
         pub username: UserId,
         pub server_login: opaque::server::login::ServerLogin,
+        pub password_modified_at_snapshot: Option<DateTime<Utc>>,
     }
 
     #[derive(Serialize, Deserialize, Clone)]
@@ -70,6 +71,10 @@ pub mod registration {
     #[derive(Serialize, Deserialize, Clone)]
     pub struct ServerData {
         pub username: UserId,
+        pub initiator: UserId,
+        pub initiator_is_password_reset: bool,
+        pub expires_at: DateTime<Utc>,
+        pub password_modified_at_snapshot: DateTime<Utc>,
     }
 
     #[derive(Serialize, Deserialize, Clone)]
@@ -216,4 +221,10 @@ pub struct JWTClaims {
     pub jti: Uuid,
     pub user: String,
     pub groups: HashSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token_hash: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub password_reset: bool,
 }

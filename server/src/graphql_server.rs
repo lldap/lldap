@@ -1,10 +1,13 @@
-use crate::{auth_service::check_if_token_is_valid, tcp_server::AppState};
+use crate::{
+    auth_service::check_if_token_is_valid, tcp_backend_handler::TcpBackendHandler,
+    tcp_server::AppState,
+};
 use actix_web::FromRequest;
 use actix_web::HttpMessage;
 use actix_web::{Error, HttpRequest, HttpResponse, error::JsonPayloadError, web};
 use actix_web_httpauth::extractors::bearer::BearerAuth;
 use juniper::{
-    ScalarValue,
+    Definition, OperationType, ScalarValue,
     http::{
         GraphQLBatchRequest, GraphQLRequest, graphiql::graphiql_source,
         playground::playground_source,
@@ -67,6 +70,24 @@ where
     S: ScalarValue + Send + Sync,
 {
     let get_req = web::Query::<GetGraphQLRequest>::from_query(req.query_string())?;
+    if let Ok(document) = juniper::parser::parse_document_source(&get_req.query, &schema.schema) {
+        let is_mutation = document.iter().any(|definition| match definition {
+            Definition::Operation(operation) => {
+                operation.item.operation_type == OperationType::Mutation
+                    && get_req.operation_name.as_deref().is_none_or(|name| {
+                        operation.item.name.as_ref().map(|name| name.item) == Some(name)
+                    })
+            }
+            Definition::Fragment(_) => false,
+        });
+        if is_mutation {
+            return Ok(HttpResponse::MethodNotAllowed()
+                .insert_header(("Allow", "POST"))
+                .json(serde_json::json!({
+                    "errors": [{"message": "GraphQL mutations must use POST"}]
+                })));
+        }
+    }
     let req = GraphQLRequest::from(get_req.into_inner());
     let gql_response = req.execute(schema, context).await;
     let body_response = serde_json::to_string(&gql_response)?;
@@ -119,14 +140,19 @@ where
     Ok(response.content_type("application/json").body(gql_response))
 }
 
-async fn graphql_route<Handler: BackendHandler + Clone>(
+async fn graphql_route<Handler: TcpBackendHandler + BackendHandler + Clone>(
     req: actix_web::HttpRequest,
     payload: actix_web::web::Payload,
     data: web::Data<AppState<Handler>>,
 ) -> Result<HttpResponse, Error> {
     let mut inner_payload = payload.into_inner();
     let bearer = BearerAuth::from_request(&req, &mut inner_payload).await?;
-    let validation_result = check_if_token_is_valid(&data, bearer.token())?;
+    let validation_result = check_if_token_is_valid(&data, bearer.token()).await?;
+    if validation_result.scope == lldap_auth::access_control::CredentialScope::PasswordReset {
+        return Err(actix_web::error::ErrorUnauthorized(
+            "Password reset token cannot access GraphQL",
+        ));
+    }
     let context = Context::<Handler> {
         handler: data.backend_handler.clone(),
         validation_result,
@@ -142,7 +168,7 @@ async fn graphql_route<Handler: BackendHandler + Clone>(
 
 pub fn configure_endpoint<Backend>(cfg: &mut web::ServiceConfig)
 where
-    Backend: BackendHandler + Clone + 'static,
+    Backend: TcpBackendHandler + BackendHandler + Clone + 'static,
 {
     let json_config = web::JsonConfig::default()
         .limit(4096)
@@ -165,4 +191,83 @@ where
     );
     cfg.service(web::resource("/graphql/playground").route(web::get().to(playground_route)));
     cfg.service(web::resource("/graphql/graphiql").route(web::get().to(graphiql_route)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actix_web::{http::StatusCode, test};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TestContext(AtomicUsize);
+    impl juniper::Context for TestContext {}
+
+    struct Query;
+    #[juniper::graphql_object(context = TestContext)]
+    impl Query {
+        fn count(context: &TestContext) -> i32 {
+            context.0.load(Ordering::SeqCst) as i32
+        }
+    }
+
+    struct Mutation;
+    #[juniper::graphql_object(context = TestContext)]
+    impl Mutation {
+        fn increment(context: &TestContext) -> i32 {
+            context.0.fetch_add(1, Ordering::SeqCst) as i32 + 1
+        }
+    }
+
+    #[actix_web::test]
+    async fn get_rejects_selected_mutation_without_executing_it() {
+        let schema = juniper::RootNode::new(
+            Query,
+            Mutation,
+            juniper::EmptySubscription::<TestContext>::new(),
+        );
+        let context = TestContext(AtomicUsize::new(0));
+        let document = "query Read { count } mutation Write { increment }";
+
+        for (query, operation_name) in [
+            ("mutation { increment }", None),
+            ("# comment\n mutation Write { increment }", Some("Write")),
+            (document, Some("Write")),
+        ] {
+            let uri = format!(
+                "/?query={}{}",
+                urlencoding::encode(query),
+                operation_name.map_or(String::new(), |name| format!("&operationName={name}"))
+            );
+            let request = test::TestRequest::get().uri(&uri).to_http_request();
+            let response = get_graphql_handler(&schema, &context, request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+            assert_eq!(context.0.load(Ordering::SeqCst), 0);
+        }
+
+        for query in ["{ count }", document] {
+            let uri = format!("/?query={}&operationName=Read", urlencoding::encode(query));
+            let uri = if query == "{ count }" {
+                format!("/?query={}", urlencoding::encode(query))
+            } else {
+                uri
+            };
+            let request = test::TestRequest::get().uri(&uri).to_http_request();
+            let response = get_graphql_handler(&schema, &context, request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+
+        let (request, payload) = test::TestRequest::post()
+            .insert_header(("content-type", "application/json"))
+            .set_payload(r#"{"query":"mutation { increment }"}"#)
+            .to_http_parts();
+        let response = post_graphql_handler(&schema, &context, request, payload)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(context.0.load(Ordering::SeqCst), 1);
+    }
 }

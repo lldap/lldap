@@ -64,6 +64,17 @@ impl TcpBackendHandler for SqlBackendHandler {
     }
 
     #[instrument(skip_all, level = "debug")]
+    async fn get_password_file(&self, user: &UserId) -> Result<Option<Vec<u8>>> {
+        Ok(model::User::find_by_id(user.clone())
+            .select_only()
+            .column(model::UserColumn::PasswordHash)
+            .into_tuple::<(Option<Vec<u8>>,)>()
+            .one(self.pool())
+            .await?
+            .and_then(|(password,)| password))
+    }
+
+    #[instrument(skip_all, level = "debug")]
     async fn register_jwt(
         &self,
         user: &UserId,
@@ -92,6 +103,16 @@ impl TcpBackendHandler for SqlBackendHandler {
                 .await?
                 .is_some(),
         )
+    }
+
+    #[instrument(skip_all, level = "debug")]
+    async fn check_jwt(&self, jwt_hash: u64, user: &UserId) -> Result<bool> {
+        Ok(model::JwtStorage::find_by_id(jwt_hash as i64)
+            .filter(JwtStorageColumn::UserId.eq(user))
+            .filter(JwtStorageColumn::Blacklisted.eq(false))
+            .one(self.pool())
+            .await?
+            .is_some())
     }
 
     #[instrument(skip_all, level = "debug")]

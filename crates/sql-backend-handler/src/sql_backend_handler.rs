@@ -30,6 +30,7 @@ pub mod tests {
     use super::*;
     use crate::sql_tables::init_table;
     use lldap_auth::{
+        access_control::CredentialScope,
         opaque::{self, server::generate_random_private_key},
         registration,
     };
@@ -66,10 +67,17 @@ pub mod tests {
         let client_registration_start =
             opaque::client::registration::start_registration(pass.as_bytes(), &mut rng).unwrap();
         let response = handler
-            .registration_start(registration::ClientRegistrationStartRequest {
-                username: name.into(),
-                registration_start_request: client_registration_start.message,
-            })
+            .registration_start(
+                registration::ClientRegistrationStartRequest {
+                    username: name.into(),
+                    registration_start_request: client_registration_start.message,
+                },
+                &lldap_auth::access_control::ValidationResults {
+                    user: name.into(),
+                    permission: lldap_auth::access_control::Permission::Regular,
+                    scope: CredentialScope::Full,
+                },
+            )
             .await
             .unwrap();
         let registration_upload = opaque::client::registration::finish_registration(
@@ -79,10 +87,17 @@ pub mod tests {
         )
         .unwrap();
         handler
-            .registration_finish(registration::ClientRegistrationFinishRequest {
-                server_data: response.server_data,
-                registration_upload: registration_upload.message,
-            })
+            .registration_finish(
+                registration::ClientRegistrationFinishRequest {
+                    server_data: response.server_data,
+                    registration_upload: registration_upload.message,
+                },
+                &lldap_auth::access_control::ValidationResults {
+                    user: UserId::new(name),
+                    permission: lldap_auth::access_control::Permission::Regular,
+                    scope: CredentialScope::Full,
+                },
+            )
             .await
             .unwrap();
     }
