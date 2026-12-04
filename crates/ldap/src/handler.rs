@@ -344,16 +344,25 @@ pub mod tests {
     use super::*;
     use crate::password::tests::make_bind_success;
     use chrono::TimeZone;
-    use ldap3_proto::proto::{LdapBindCred, LdapWhoamiRequest};
+    use ldap3_proto::proto::{LdapBindCred, LdapCompareRequest, LdapWhoamiRequest};
     use lldap_domain::{
-        types::{GroupDetails, GroupId, UserId},
+        schema::{AttributeList, AttributeSchema, Schema},
+        types::{
+            Attribute, AttributeType, Group, GroupDetails, GroupId, User, UserAndGroups, UserId,
+        },
         uuid,
     };
     use lldap_domain_handlers::handler::*;
     use lldap_test_utils::{MockTestBackendHandler, setup_default_schema};
     use mockall::predicate::eq;
     use pretty_assertions::assert_eq;
-    use std::collections::HashSet;
+    use std::{
+        collections::HashSet,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
     use tokio;
 
     pub fn make_user_search_request<S: Into<String>>(
@@ -519,4 +528,129 @@ pub mod tests {
         assert!(handler.user_info.is_none());
     }
 
+
+    #[tokio::test]
+    async fn test_hidden_attributes_are_not_disclosed_by_search_or_compare() {
+        for (group, can_read_hidden) in [("regular", false), ("lldap_admin", true)] {
+            let mut mock = MockTestBackendHandler::new();
+            mock.expect_get_schema().returning(|| {
+                let attribute = |name: &str, is_visible| AttributeSchema {
+                    name: name.into(),
+                    attribute_type: AttributeType::String,
+                    is_list: false,
+                    is_visible,
+                    is_editable: false,
+                    is_hardcoded: false,
+                    is_readonly: false,
+                };
+                Ok(Schema {
+                    user_attributes: AttributeList {
+                        attributes: vec![attribute("hidden", false), attribute("visible", true)],
+                    },
+                    group_attributes: AttributeList {
+                        attributes: vec![attribute("hidden", false), attribute("visible", true)],
+                    },
+                    extra_user_object_classes: vec![],
+                    extra_group_object_classes: vec![],
+                })
+            });
+            mock.expect_list_users().returning(|_, _| {
+                Ok(vec![UserAndGroups {
+                    user: User {
+                        user_id: UserId::new("test"),
+                        attributes: vec![
+                            Attribute {
+                                name: "hidden".into(),
+                                value: "secret".to_string().into(),
+                            },
+                            Attribute {
+                                name: "visible".into(),
+                                value: "public".to_string().into(),
+                            },
+                        ],
+                        ..Default::default()
+                    },
+                    groups: None,
+                }])
+            });
+            let return_group = Arc::new(AtomicBool::new(false));
+            let return_group_for_mock = return_group.clone();
+            mock.expect_list_groups().returning(move |_| {
+                Ok(if return_group_for_mock.load(Ordering::SeqCst) {
+                    vec![Group {
+                        id: GroupId(1),
+                        display_name: "group".into(),
+                        users: vec![UserId::new("test")],
+                        creation_date: chrono::Utc.timestamp_opt(42, 0).unwrap().naive_utc(),
+                        modified_date: chrono::Utc.timestamp_opt(42, 0).unwrap().naive_utc(),
+                        uuid: uuid!("a1a2a3a4b1b2c1c2d1d2d3d4d5d6d7d8"),
+                        attributes: vec![
+                            Attribute {
+                                name: "hidden".into(),
+                                value: "secret".to_string().into(),
+                            },
+                            Attribute {
+                                name: "visible".into(),
+                                value: "public".to_string().into(),
+                            },
+                        ],
+                    }]
+                } else {
+                    vec![]
+                })
+            });
+            let handler = setup_bound_handler_with_group(mock, group).await;
+            for attrs in [vec!["hidden", "visible"], vec!["*"]] {
+                let result = handler
+                    .do_search_or_dse(&make_user_search_request(
+                        LdapFilter::Present("objectClass".to_string()),
+                        attrs,
+                    ))
+                    .await
+                    .unwrap();
+                let LdapOp::SearchResultEntry(entry) = &result[0] else {
+                    panic!("Expected a search entry");
+                };
+                assert!(entry.attributes.iter().any(|a| a.atype == "visible"));
+                assert_eq!(
+                    entry.attributes.iter().any(|a| a.atype == "hidden"),
+                    can_read_hidden
+                );
+                return_group.store(true, Ordering::SeqCst);
+                let result = handler
+                    .do_search_or_dse(&make_group_search_request(
+                        LdapFilter::Present("objectClass".to_string()),
+                        vec!["hidden", "visible"],
+                    ))
+                    .await
+                    .unwrap();
+                let LdapOp::SearchResultEntry(entry) = &result[0] else {
+                    panic!("Expected a group search entry");
+                };
+                assert!(entry.attributes.iter().any(|a| a.atype == "visible"));
+                assert_eq!(
+                    entry.attributes.iter().any(|a| a.atype == "hidden"),
+                    can_read_hidden
+                );
+                return_group.store(false, Ordering::SeqCst);
+            }
+            let result = handler
+                .do_compare(LdapCompareRequest {
+                    dn: "uid=test,ou=people,dc=example,dc=com".to_string(),
+                    atype: "hidden".to_string(),
+                    val: b"secret".to_vec(),
+                })
+                .await
+                .unwrap();
+            assert!(matches!(
+                &result[0],
+                LdapOp::CompareResult(result)
+                    if result.code == if can_read_hidden {
+                        LdapResultCode::CompareTrue
+                    } else {
+                        LdapResultCode::CompareFalse
+                    }
+            ));
+        }
+    }
 }

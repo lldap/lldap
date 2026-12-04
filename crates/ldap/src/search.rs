@@ -407,7 +407,26 @@ pub async fn do_search(
     })?);
     let search_results = do_search_internal(ldap_info, backend_handler, request, &schema).await?;
     let mut results = match search_results {
-        InternalSearchResults::UsersAndGroups(users, groups) => {
+        InternalSearchResults::UsersAndGroups(mut users, mut groups) => {
+            if backend_handler.user_filter().is_some() {
+                let schema = schema.get_schema();
+                for user in &mut users {
+                    user.user.attributes.retain(|attribute| {
+                        schema
+                            .user_attributes
+                            .get_attribute_schema(&attribute.name)
+                            .is_some()
+                    });
+                }
+                for group in &mut groups {
+                    group.attributes.retain(|attribute| {
+                        schema
+                            .group_attributes
+                            .get_attribute_schema(&attribute.name)
+                            .is_some()
+                    });
+                }
+            }
             convert_users_to_ldap_op(users, &request.attrs, ldap_info, &schema)
                 .chain(convert_groups_to_ldap_op(
                     groups,
