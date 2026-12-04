@@ -166,17 +166,20 @@ impl<Backend: BackendHandler + LoginHandler + OpaqueHandler> LdapHandler<Backend
 
     #[instrument(skip_all, level = "debug", fields(dn = %request.dn))]
     pub async fn do_bind(&mut self, request: &LdapBindRequest) -> Vec<LdapOp> {
+        self.user_info = None;
         let (code, message) =
             match password::do_bind(self.ldap_info, request, self.get_login_handler()).await {
-                Ok(user_id) => {
-                    self.user_info = self
-                        .backend_handler
-                        .get_permissions_for_user(user_id)
-                        .await
-                        .ok();
-                    debug!("Success!");
-                    (LdapResultCode::Success, "".to_string())
-                }
+                Ok(user_id) => match self.backend_handler.get_permissions_for_user(user_id).await {
+                    Ok(user_info) => {
+                        self.user_info = Some(user_info);
+                        debug!("Success!");
+                        (LdapResultCode::Success, "".to_string())
+                    }
+                    Err(_) => (
+                        LdapResultCode::OperationsError,
+                        "Could not load user permissions".to_string(),
+                    ),
+                },
                 Err(err) => (err.code, err.message),
             };
         vec![LdapOp::BindResponse(LdapBindResponse {
@@ -447,4 +450,73 @@ pub mod tests {
             )])
         );
     }
+
+    #[tokio::test]
+    async fn test_failed_rebind_clears_previous_authorization() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_bind()
+            .with(eq(BindRequest {
+                name: UserId::new("other"),
+                password: "wrong".to_string(),
+            }))
+            .return_once(|_| {
+                Err(lldap_domain_model::error::DomainError::AuthenticationError(
+                    "wrong password".to_string(),
+                ))
+            });
+        let mut handler = setup_bound_admin_handler(mock).await;
+        let response = handler
+            .do_bind(&LdapBindRequest {
+                dn: "uid=other,ou=people,dc=example,dc=com".to_string(),
+                cred: LdapBindCred::Simple("wrong".to_string()),
+            })
+            .await;
+        assert!(matches!(
+            &response[0],
+            LdapOp::BindResponse(r) if r.res.code == LdapResultCode::InvalidCredentials
+        ));
+        assert!(handler.user_info.is_none());
+        assert_eq!(
+            handler
+                .handle_ldap_message(LdapOp::ExtendedRequest(LdapWhoamiRequest {}.into()))
+                .await,
+            Some(vec![make_extended_response(
+                LdapResultCode::Success,
+                String::new(),
+            )])
+        );
+        assert!(
+            handler
+                .do_search(&make_user_search_request(
+                    LdapFilter::Present("objectClass".to_string()),
+                    vec!["uid"],
+                ))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_bind_fails_when_permissions_cannot_be_loaded() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_bind().return_once(|_| Ok(()));
+        mock.expect_get_user_groups().return_once(|_| {
+            Err(lldap_domain_model::error::DomainError::InternalError(
+                "backend unavailable".to_string(),
+            ))
+        });
+        let mut handler = LdapHandler::new_for_tests(mock, "dc=example,dc=com");
+        let response = handler
+            .do_bind(&LdapBindRequest {
+                dn: "uid=test,ou=people,dc=example,dc=com".to_string(),
+                cred: LdapBindCred::Simple("pass".to_string()),
+            })
+            .await;
+        assert!(matches!(
+            &response[0],
+            LdapOp::BindResponse(r) if r.res.code == LdapResultCode::OperationsError
+        ));
+        assert!(handler.user_info.is_none());
+    }
+
 }
