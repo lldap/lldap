@@ -88,7 +88,8 @@ pub fn get_user_or_group_id_from_distinguished_name(
     dn: &str,
     base_tree: &[(String, String)],
 ) -> UserOrGroupName {
-    let parts = match parse_distinguished_name(dn) {
+    let lowercase_dn = dn.to_ascii_lowercase();
+    let parts = match parse_distinguished_name(&lowercase_dn) {
         Ok(p) => p,
         Err(e) => return UserOrGroupName::InvalidSyntax(e),
     };
@@ -98,10 +99,11 @@ pub fn get_user_or_group_id_from_distinguished_name(
         && parts[1].0 == "ou"
         && (parts[0].0 == "cn" || parts[0].0 == "uid")
     {
+        let cased_name = dn.split([',', '=']).nth(1).expect("validated DN").trim();
         if parts[1].1 == "groups" {
-            return UserOrGroupName::Group(GroupName::from(parts[0].1.clone()));
+            return UserOrGroupName::Group(GroupName::from(cased_name));
         } else if parts[1].1 == "people" {
-            return UserOrGroupName::User(UserId::from(parts[0].1.clone()));
+            return UserOrGroupName::User(UserId::from(cased_name));
         }
     }
     UserOrGroupName::UnexpectedFormat
