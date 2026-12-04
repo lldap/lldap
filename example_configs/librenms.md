@@ -109,7 +109,7 @@ Groups: cn=nms_admin,ou=groups,dc=example,dc=com
 
 ### Web UI
 
-You can set all the varibles in the web UI in: Settings -> Authentication -> LDAP Settings
+You can set all the variables in the web UI in: Settings -> Authentication -> LDAP Settings
 
 ### Command line
 

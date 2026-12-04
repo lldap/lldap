@@ -1,6 +1,6 @@
 # Proxmox VE Example
 
-Proxmox Virtual Environment is a hyper-converged infrastructure open-source software. It is a hosted hypervisor that can run operating systems including Linux and Windows on x64 hardware. In this example we will setup user and group syncronization, with two example groups `proxmox_user` and `proxmox_admin`. This example was made using Proxmox VE 8.0.3. 
+Proxmox Virtual Environment is a hyper-converged infrastructure open-source software. It is a hosted hypervisor that can run operating systems including Linux and Windows on x64 hardware. In this example we will setup user and group synchronization, with two example groups `proxmox_user` and `proxmox_admin`. This example was made using Proxmox VE 8.0.3. 
 
 ## Navigation
 
@@ -35,9 +35,9 @@ Proxmox Virtual Environment is a hyper-converged infrastructure open-source soft
   - Entry: Checked
   - Properties: Checked
 
-## Syncronizing
+## Synchronizing
 
-Proxmox operates LDAP authentication by syncronizing with your lldap server to a local database. This sync can be triggered manually, and on a scheduled basis. Proxmox also offers a preview feature, which will report any changes to the local DB from a sync, without applying the changes. It is highly recommended to run a preview on your first syncronization after making any filter changes, to ensure syncronization is happening as expected.
+Proxmox operates LDAP authentication by synchronizing with your lldap server to a local database. This sync can be triggered manually, and on a scheduled basis. Proxmox also offers a preview feature, which will report any changes to the local DB from a sync, without applying the changes. It is highly recommended to run a preview on your first synchronization after making any filter changes, to ensure synchronization is happening as expected.
 
 ### First Sync
 
@@ -47,13 +47,13 @@ Proxmox operates LDAP authentication by syncronizing with your lldap server to a
 
 ### Scheduled Sync (Optional)
 
-- Once we are confident that LDAP syncronizing is working as expected, this can be scheduled as a job from the `Permissions > Realms` page.
+- Once we are confident that LDAP synchronizing is working as expected, this can be scheduled as a job from the `Permissions > Realms` page.
 - On the second half of the page, click `Add` under `Realm Sync Jobs`
 - Set a schedule for this job and click `Create`
 
 ## ACLs
 
-Once you have users and groups syncronized from lldap, it is necessary to grant some perimssions to these users or groups so that they are able to use Proxmox. Proxmox handles this with a filesystem-like tree structure, and "roles" which are collections of permissions. In our basic example, we will grant the built-in `Administrator` role to our `proxmox_admin` role to the entire system. Then we will also grant the `proxmox_user` group several roles with different paths so they can clone and create VMs within a specific resource pool (`UserVMs`), but are otherwise restricted from editing or deleting other resources.
+Once you have users and groups synchronized from lldap, it is necessary to grant some perimssions to these users or groups so that they are able to use Proxmox. Proxmox handles this with a filesystem-like tree structure, and "roles" which are collections of permissions. In our basic example, we will grant the built-in `Administrator` role to our `proxmox_admin` role to the entire system. Then we will also grant the `proxmox_user` group several roles with different paths so they can clone and create VMs within a specific resource pool (`UserVMs`), but are otherwise restricted from editing or deleting other resources.
 
 > Note that Promox appends the realm name to groups when syncing, so if you named your realm `lldap` the groups as synced will be `proxmox_user-lldap` and `proxmox_admin-lldap`
 
@@ -62,7 +62,7 @@ Once you have users and groups syncronized from lldap, it is necessary to grant 
 - From the Datacenter pane, select the `Permissions` menu page.
 - Click `Add > Group Permission`
 - Path: Type or select `/`
-- Group: Type or select the admin group that has syncronized (`proxmox_admin-lldap` in our example)
+- Group: Type or select the admin group that has synchronized (`proxmox_admin-lldap` in our example)
 - Role: `Administrator`
 - Finish by clicking the `Add` button and this access should now be granted
 

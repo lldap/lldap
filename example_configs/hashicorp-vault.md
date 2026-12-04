@@ -26,7 +26,7 @@ Official LDAP configuration documentation is located [here](https://developer.ha
     * Group DN: `ou=groups,dc=example,dc=com`
 
 4. Click `Save` at the bottom
-5. Click into the auth menthod and then `Create group +` under the `Groups` tab
+5. Click into the auth method and then `Create group +` under the `Groups` tab
 6. Set the name as the group you want users to have to authenticate to HashiCorp Vault
 7. Set policy as `default` or whatever policy you want to tie to this group
 8. Click `Save` at the bottom

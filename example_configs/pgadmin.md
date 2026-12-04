@@ -11,7 +11,7 @@ variables related to enabling LDAP authentication for pgAdmin.
 
 > [!NOTE]
 > The configuration can also be done through pgAdmin's `PGADMIN_CONFIG_*`
-> [environnement variables][docker-variables] when run in Docker.
+> [environment variables][docker-variables] when run in Docker.
 
 [docker-variables]: https://www.pgadmin.org/docs/pgadmin4/latest/container_deployment.html#environment-variables
 

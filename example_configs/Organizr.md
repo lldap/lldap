@@ -37,4 +37,4 @@ Your password from your LDAP config
 OpenLDAP
 ```
 
-Replace `dc=example,dc=com` with your LLDAP configured domain for all occurances
+Replace `dc=example,dc=com` with your LLDAP configured domain for all occurrences

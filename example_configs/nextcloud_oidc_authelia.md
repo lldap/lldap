@@ -74,7 +74,7 @@ _The first two can be any string you'd like to identify the connection with. The
     * The final field in the URL (Authelia) needs to be the same value you used in the Social Login "Internal Name" field. 
 * If you've setup LLDAP correctly in nextcloud, the last dropdown for _Default Group_ should show you the `nextcloud_users` group you setup in LLDAP. 
 
-Once you've filled out the fields correctly, scroll to the bottom and hit save and confirm that you don't recieve any errors from Nextcloud. 
+Once you've filled out the fields correctly, scroll to the bottom and hit save and confirm that you don't receive any errors from Nextcloud. 
 
 #### Config.php
 Lastly, we need to add the following line to your `config.php` file on your Nextcloud Server. 

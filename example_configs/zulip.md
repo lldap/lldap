@@ -20,7 +20,7 @@ The following configuration takes place in the environment section of your compo
 Find the line`ZULIP_AUTH_BACKENDS: "EmailAuthBackend"` and change it to `ZULIP_AUTH_BACKENDS: "ZulipLDAPAuthBackend,EmailAuthBackend"`.
 
 2) Configure how to connect with LLDAP  
-The user specified in `SETTING_AUTH_LDAP_BIND_DN` is used to querry data from LLDAP.  
+The user specified in `SETTING_AUTH_LDAP_BIND_DN` is used to query data from LLDAP.  
 Zulip is only able to authenticate users and read data via ldap it is not able to write data or change the users password.  
 Because of this limitation we will use the group `lldap_strict_readonly` for this user.  
 Add the following lines to your configuration and change the values according to your setup.
@@ -71,7 +71,7 @@ SETTING_AVATAR_CHANGES_DISABLED: True
 ```
 > Important Info  
 > Zulip will not write the user profile back to your ldap server.  
-> If the user changes their profil in Zulip those changes will be overwritten when the next syncronzation with LLDAP is triggerd.  
+> If the user changes their profil in Zulip those changes will be overwritten when the next synchronization with LLDAP is triggered.  
 > Allow changes to the user profile only if you do not plan to synchronize it with LLDAP regularly.
 
 
@@ -83,7 +83,7 @@ The following configuration takes place in the configuration-file `/etc/zulip/se
 Find the line `AUTHENTICATION_BACKENDS` and uncomment `"zproject.backends.ZulipLDAPAuthBackend"`.
 
 2) Configure how to connect with LLDAP  
-The user specified in `AUTH_LDAP_BIND_DN` is used to querry data from LLDAP.  
+The user specified in `AUTH_LDAP_BIND_DN` is used to query data from LLDAP.  
 Zulip is only able to authenticate users and read data via ldap it is not able to write data or change the users password.  
 Because of this limitation we will use the group `lldap_strict_readonly` for this user.  
 Uncomment the following lines in your configuration and change the values according to your setup.
@@ -139,5 +139,5 @@ AVATAR_CHANGES_DISABLED: True
 ```
 > Important Info  
 > Zulip will not write the user profile back to your ldap server.  
-> If the user changes their profil in Zulip those changes will be overwritten when the next syncronzation with LLDAP is triggerd.  
+> If the user changes their profil in Zulip those changes will be overwritten when the next synchronization with LLDAP is triggered.  
 > Allow changes to the user profile only if you do not plan to synchronize it with LLDAP regularly.

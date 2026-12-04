@@ -39,7 +39,7 @@ ou=people
 ```
 
 > [!Note]
-> The `Select a container` seach fuction will not work for selecting containers. You enter the `Authentication containers` directly into the text field.
+> The `Select a container` search function will not work for selecting containers. You enter the `Authentication containers` directly into the text field.
 > This is due to Pfsense running the following filter `"(|(ou=*)(cn=Users))"`, and `Organizational Units` is currently not supported.Could not connect to the LDAP server. Please check the LDAP configuration.
 
 > [!WARNING] 

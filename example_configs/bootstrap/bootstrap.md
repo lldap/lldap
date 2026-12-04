@@ -108,7 +108,7 @@ User and group schema have the same structure.
 
 Fields description:
 
-* `name`: name of field, case insensitve - you should use lowercase
+* `name`: name of field, case insensitive - you should use lowercase
 * `attributeType`: `STRING` / `INTEGER` / `JPEG` / `DATE_TIME`
 * `isList`: single on multiple value field
 * `isEditable`: self-explanatory

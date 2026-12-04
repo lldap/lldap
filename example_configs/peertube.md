@@ -1,5 +1,5 @@
 # Example config for Peertube
-To set up LDAP authentification in Peertube, you need to install `auth-ldap` plugin in `Plugins/Themes` in administration settings.
+To set up LDAP authentication in Peertube, you need to install `auth-ldap` plugin in `Plugins/Themes` in administration settings.
 
 ## LDAP server settings
 ### Auth weight
