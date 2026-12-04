@@ -462,4 +462,125 @@ mod tests {
                 .is_empty()
         );
     }
+
+    fn attribute_request(name: &str, attribute_type: AttributeType) -> CreateAttributeRequest {
+        CreateAttributeRequest {
+            name: name.into(),
+            attribute_type,
+            is_list: false,
+            is_visible: true,
+            is_editable: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_group_attribute_conflicting_with_user_attribute_type() {
+        let fixture = TestFixture::new().await;
+        fixture
+            .handler
+            .add_user_attribute(attribute_request("shared_attr", AttributeType::String))
+            .await
+            .unwrap();
+        let error = fixture
+            .handler
+            .add_group_attribute(attribute_request("shared_attr", AttributeType::Integer))
+            .await
+            .expect_err("Should not be able to add a group attribute with a conflicting type");
+        assert!(
+            error.to_string().contains("already exists"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            !fixture
+                .handler
+                .get_schema()
+                .await
+                .unwrap()
+                .group_attributes
+                .attributes
+                .iter()
+                .any(|a| a.name == "shared_attr".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_user_attribute_conflicting_with_group_attribute_type() {
+        let fixture = TestFixture::new().await;
+        fixture
+            .handler
+            .add_group_attribute(attribute_request("shared_attr", AttributeType::String))
+            .await
+            .unwrap();
+        let error = fixture
+            .handler
+            .add_user_attribute(attribute_request("shared_attr", AttributeType::Integer))
+            .await
+            .expect_err("Should not be able to add a user attribute with a conflicting type");
+        assert!(
+            error.to_string().contains("already exists"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            !fixture
+                .handler
+                .get_schema()
+                .await
+                .unwrap()
+                .user_attributes
+                .attributes
+                .iter()
+                .any(|a| a.name == "shared_attr".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_attribute_type_conflict_is_case_insensitive() {
+        let fixture = TestFixture::new().await;
+        fixture
+            .handler
+            .add_user_attribute(attribute_request("Shared_Attr", AttributeType::String))
+            .await
+            .unwrap();
+        fixture
+            .handler
+            .add_group_attribute(attribute_request("sHARED_aTTR", AttributeType::Integer))
+            .await
+            .expect_err("Attribute names should be compared case-insensitively");
+        fixture
+            .handler
+            .add_group_attribute(attribute_request("sHARED_aTTR", AttributeType::String))
+            .await
+            .unwrap();
+        fixture
+            .handler
+            .add_user_attribute(attribute_request("other_attr", AttributeType::DateTime))
+            .await
+            .unwrap();
+        fixture
+            .handler
+            .add_group_attribute(attribute_request("OTHER_ATTR", AttributeType::Integer))
+            .await
+            .expect_err("Attribute names should be compared case-insensitively");
+    }
+
+    #[tokio::test]
+    async fn test_same_attribute_type_allowed_for_users_and_groups() {
+        let fixture = TestFixture::new().await;
+        fixture
+            .handler
+            .add_user_attribute(attribute_request("shared_attr", AttributeType::String))
+            .await
+            .unwrap();
+        fixture
+            .handler
+            .add_group_attribute(attribute_request("shared_attr", AttributeType::String))
+            .await
+            .unwrap();
+        let schema = fixture.handler.get_schema().await.unwrap();
+        for attributes in [&schema.user_attributes, &schema.group_attributes] {
+            assert!(attributes.attributes.iter().any(|a| {
+                a.name == "shared_attr".into() && a.attribute_type == AttributeType::String
+            }));
+        }
+    }
 }
