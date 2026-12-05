@@ -75,7 +75,11 @@ impl<'de> Deserialize<'de> for TrueFalseAlways {
 
 /// lldap is a lightweight LDAP server
 #[derive(Debug, Parser, Clone)]
-#[clap(version, author)]
+#[clap(
+    version,
+    author,
+    after_help = "See 'lldap run --help' for -c/--config-file and other server options."
+)]
 pub struct CLIOpts {
     /// Export
     #[clap(subcommand)]
@@ -281,4 +285,19 @@ pub struct HealthcheckOpts {
 
 pub fn init() -> CLIOpts {
     CLIOpts::parse()
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn top_level_help_points_to_config_file_option() {
+        let help = CLIOpts::command().render_help().to_string();
+
+        assert!(help.contains("-c/--config-file"));
+        assert!(help.contains("lldap run --help"));
+    }
 }
