@@ -23,7 +23,7 @@ use tracing::{Instrument, debug, debug_span};
 
 use helpers::{
     UnpackedAttributes, consolidate_attributes, create_group_with_details, deserialize_attribute,
-    unpack_attributes,
+    unpack_attributes, validate_attribute_write,
 };
 
 #[derive(PartialEq, Eq, Debug)]
@@ -146,6 +146,9 @@ impl<Handler: BackendHandler> Mutation<Handler> {
         let mut delete_attributes: Vec<String> =
             delete_attrs.iter().map(|a| a.name.to_owned()).collect();
         delete_attributes.extend(user.remove_attributes.unwrap_or_default());
+        for name in &delete_attributes {
+            validate_attribute_write(&schema.get_schema().user_attributes, name, is_admin)?;
+        }
         // Unpack attributes for update
         let UnpackedAttributes {
             email,
@@ -556,6 +559,7 @@ mod tests {
         execute, graphql_value,
     };
     use lldap_auth::access_control::{CredentialScope, Permission, ValidationResults};
+    use lldap_domain::schema::{AttributeList, AttributeSchema, Schema};
     use lldap_domain::types::{AttributeName, AttributeType};
     use lldap_test_utils::MockTestBackendHandler;
     use mockall::predicate::eq;
@@ -570,6 +574,139 @@ mod tests {
         M: GraphQLType<DefaultScalarValue, Context = C, TypeInfo = ()>,
     {
         RootNode::new(query_root, mutation_root, EmptySubscription::<C>::new())
+    }
+
+    #[tokio::test]
+    async fn update_user_checks_attribute_permissions_for_removals_and_insertions() {
+        let cases = [
+            (
+                Permission::Regular,
+                "removeAttributes: [\"visible-protected\"]",
+                Some("not editable by regular users"),
+            ),
+            (
+                Permission::Regular,
+                "insertAttributes: [{name: \"VISIBLE-PROTECTED\", value: [\"\"]}]",
+                Some("not editable by regular users"),
+            ),
+            (
+                Permission::Regular,
+                "removeAttributes: [\"hidden-editable\"]",
+                Some("not defined in the schema"),
+            ),
+            (
+                Permission::Regular,
+                "insertAttributes: [{name: \"hidden-editable\", value: [\"\"]}]",
+                Some("not defined in the schema"),
+            ),
+            (
+                Permission::Regular,
+                "insertAttributes: [{name: \"hidden-editable\", value: [\"new\"]}]",
+                Some("not defined in the schema"),
+            ),
+            (
+                Permission::Regular,
+                "removeAttributes: [\"hidden-protected\"]",
+                Some("not defined in the schema"),
+            ),
+            (
+                Permission::Regular,
+                "removeAttributes: [\"missing\"]",
+                Some("not defined in the schema"),
+            ),
+            (
+                Permission::Regular,
+                "firstName: \"new\"",
+                Some("not defined in the schema"),
+            ),
+            (
+                Permission::Regular,
+                "removeAttributes: [\"uuid\"]",
+                Some("read-only"),
+            ),
+            (
+                Permission::Regular,
+                "removeAttributes: [\"visible-editable\"]",
+                None,
+            ),
+            (
+                Permission::Regular,
+                "insertAttributes: [{name: \"visible-editable\", value: [\"new\"]}]",
+                None,
+            ),
+            (
+                Permission::Admin,
+                "removeAttributes: [\"visible-protected\"]",
+                None,
+            ),
+            (
+                Permission::Admin,
+                "removeAttributes: [\"hidden-editable\"]",
+                None,
+            ),
+            (
+                Permission::Admin,
+                "removeAttributes: [\"uuid\"]",
+                Some("read-only"),
+            ),
+        ];
+        for (permission, input, expected_error) in cases {
+            let mut mock = MockTestBackendHandler::new();
+            mock.expect_get_schema().returning(|| {
+                let attribute = |name: &str, is_visible, is_editable| AttributeSchema {
+                    name: name.into(),
+                    attribute_type: AttributeType::String,
+                    is_list: false,
+                    is_visible,
+                    is_editable,
+                    is_hardcoded: false,
+                    is_readonly: false,
+                };
+                Ok(Schema {
+                    user_attributes: AttributeList {
+                        attributes: vec![
+                            attribute("visible-protected", true, false),
+                            attribute("visible-editable", true, true),
+                            attribute("hidden-editable", false, true),
+                            attribute("hidden-protected", false, false),
+                            attribute("first_name", false, true),
+                        ],
+                    },
+                    group_attributes: AttributeList { attributes: vec![] },
+                    extra_user_object_classes: vec![],
+                    extra_group_object_classes: vec![],
+                })
+            });
+            if expected_error.is_none() {
+                mock.expect_update_user().times(1).return_once(|_| Ok(()));
+            }
+            let context = Context::<MockTestBackendHandler>::new_for_tests(
+                mock,
+                ValidationResults {
+                    user: UserId::new("bob"),
+                    permission,
+                    scope: CredentialScope::Full,
+                },
+            );
+            let schema = mutation_schema(
+                Query::<MockTestBackendHandler>::new(),
+                Mutation::<MockTestBackendHandler>::new(),
+            );
+            let query =
+                format!("mutation {{ updateUser(user: {{id: \"bob\", {input}}}) {{ ok }} }}");
+            let (_, errors) = execute(&query, None, &schema, &Variables::new(), &context)
+                .await
+                .unwrap();
+            if let Some(expected_error) = expected_error {
+                assert_eq!(errors.len(), 1, "{input}");
+                assert!(
+                    errors[0].error().message().contains(expected_error),
+                    "{input}: {errors:?}"
+                );
+            } else {
+                assert!(errors.is_empty(), "{input}: {errors:?}");
+            }
+        }
     }
 
     #[tokio::test]

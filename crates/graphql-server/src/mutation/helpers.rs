@@ -5,7 +5,7 @@ use lldap_domain::{
     deserialize::deserialize_attribute_value,
     public_schema::PublicSchema,
     requests::CreateGroupRequest,
-    schema::AttributeList,
+    schema::{AttributeList, AttributeSchema},
     types::{Attribute as DomainAttribute, AttributeName, Email},
 };
 use lldap_domain_handlers::handler::{BackendHandler, ReadSchemaBackendHandler};
@@ -130,23 +130,7 @@ pub fn deserialize_attribute(
     is_admin: bool,
 ) -> FieldResult<DomainAttribute> {
     let attribute_name = AttributeName::from(attribute.name.as_str());
-    let attribute_schema = attribute_schema
-        .get_attribute_schema(&attribute_name)
-        .ok_or_else(|| anyhow!("Attribute {} is not defined in the schema", attribute.name))?;
-    if attribute_schema.is_readonly {
-        return Err(anyhow!(
-            "Permission denied: Attribute {} is read-only",
-            attribute.name
-        )
-        .into());
-    }
-    if !is_admin && !attribute_schema.is_editable {
-        return Err(anyhow!(
-            "Permission denied: Attribute {} is not editable by regular users",
-            attribute.name
-        )
-        .into());
-    }
+    let attribute_schema = validate_attribute_write(attribute_schema, &attribute.name, is_admin)?;
     let deserialized_values = deserialize_attribute_value(
         &attribute.value,
         attribute_schema.attribute_type,
@@ -157,4 +141,27 @@ pub fn deserialize_attribute(
         name: attribute_name,
         value: deserialized_values,
     })
+}
+
+pub fn validate_attribute_write<'a>(
+    attribute_schema: &'a AttributeList,
+    name: &str,
+    is_admin: bool,
+) -> FieldResult<&'a AttributeSchema> {
+    let attribute_name = AttributeName::from(name);
+    let attribute_schema = attribute_schema
+        .get_attribute_schema(&attribute_name)
+        .filter(|schema| is_admin || schema.is_visible)
+        .ok_or_else(|| anyhow!("Attribute {} is not defined in the schema", name))?;
+    if attribute_schema.is_readonly {
+        return Err(anyhow!("Permission denied: Attribute {} is read-only", name).into());
+    }
+    if !is_admin && !attribute_schema.is_editable {
+        return Err(anyhow!(
+            "Permission denied: Attribute {} is not editable by regular users",
+            name
+        )
+        .into());
+    }
+    Ok(attribute_schema)
 }
