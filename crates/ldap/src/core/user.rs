@@ -436,10 +436,67 @@ mod tests {
         search::{make_search_request, make_search_success},
     };
     use chrono::{DateTime, Duration, NaiveDateTime, TimeZone, Utc};
+    use lldap_domain::schema::{AttributeList, AttributeSchema, Schema};
     use lldap_domain::types::{Attribute, GroupDetails, JpegPhoto};
     use lldap_test_utils::MockTestBackendHandler;
     use mockall::predicate::eq;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn hidden_builtin_aliases_are_unknown_in_filters() {
+        let attributes: Vec<_> = [
+            ("first_name", AttributeType::String),
+            ("last_name", AttributeType::String),
+            ("avatar", AttributeType::JpegPhoto),
+        ]
+        .into_iter()
+        .map(|(name, attribute_type)| AttributeSchema {
+            name: name.into(),
+            attribute_type,
+            is_list: false,
+            is_visible: false,
+            is_editable: true,
+            is_hardcoded: true,
+            is_readonly: false,
+        })
+        .collect();
+        let schema = |attributes| {
+            PublicSchema::from(Schema {
+                user_attributes: AttributeList { attributes },
+                group_attributes: AttributeList { attributes: vec![] },
+                extra_user_object_classes: vec![],
+                extra_group_object_classes: vec![],
+            })
+        };
+        let restricted = schema(vec![]);
+        let privileged = schema(attributes);
+        let ldap_info = LdapInfo::new("dc=example,dc=com", vec![], vec![]).unwrap();
+        for (alias, name) in [
+            ("givenname", "first_name"),
+            ("first_name", "first_name"),
+            ("firstname", "first_name"),
+            ("sn", "last_name"),
+            ("last_name", "last_name"),
+            ("lastname", "last_name"),
+            ("avatar", "avatar"),
+            ("jpegphoto", "avatar"),
+        ] {
+            let present = LdapFilter::Present(alias.to_string());
+            let equality = LdapFilter::Equality(alias.to_string(), "guess".to_string());
+            assert_eq!(
+                convert_user_filter(&ldap_info, &present, &restricted).unwrap(),
+                UserRequestFilter::False
+            );
+            assert_eq!(
+                convert_user_filter(&ldap_info, &equality, &restricted).unwrap(),
+                UserRequestFilter::False
+            );
+            assert_eq!(
+                convert_user_filter(&ldap_info, &present, &privileged).unwrap(),
+                UserRequestFilter::CustomAttributePresent(name.into())
+            );
+        }
+    }
 
     fn assert_timestamp_within_margin(
         timestamp_bytes: &[u8],

@@ -174,6 +174,16 @@ pub(crate) fn root_dse_response(base_dn: &str) -> LdapOp {
 }
 
 pub fn make_ldap_subschema_entry(schema: PublicSchema) -> LdapOp {
+    let has_last_name = [
+        &schema.get_schema().user_attributes,
+        &schema.get_schema().group_attributes,
+    ]
+    .iter()
+    .any(|attributes| {
+        attributes
+            .get_attribute_schema(&"last_name".into())
+            .is_some()
+    });
     let ldap_schema_description: LdapSchemaDescription = LdapSchemaDescription::from(schema);
     let current_time_utc = Utc::now().format("%Y%m%d%H%M%SZ").to_string().into_bytes();
     LdapOp::SearchResultEntry(LdapSearchResultEntry {
@@ -241,7 +251,11 @@ pub fn make_ldap_subschema_entry(schema: PublicSchema) -> LdapOp {
                     b"( 1.3.6.1.4.1.1466.101.120.16 NAME 'ldapSyntaxes' DESC 'RFC4512: LDAP syntaxes' EQUALITY objectIdentifierFirstComponentMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.54 USAGE directoryOperation )".to_vec(),
                     b"( 2.5.4.0 NAME 'objectClass' DESC 'RFC4512: object classes of the entity' EQUALITY objectIdentifierMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.38 )".to_vec(),
                     b"( 2.5.4.3 NAME ( 'cn' 'commonName' 'display_name' ) DESC 'RFC4519: common name(s) for which the entity is known by' SUP name SINGLE-VALUE )".to_vec(),
-                    b"( 2.5.4.4 NAME ( 'sn' 'surname' 'last_name' ) DESC 'RFC2256: last (family) name(s) for which the entity is known by' SUP name SINGLE-VALUE )".to_vec(),
+                    if has_last_name {
+                        b"( 2.5.4.4 NAME ( 'sn' 'surname' 'last_name' ) DESC 'RFC2256: last (family) name(s) for which the entity is known by' SUP name SINGLE-VALUE )".to_vec()
+                    } else {
+                        b"( 2.5.4.4 NAME ( 'sn' 'surname' ) DESC 'RFC2256: last (family) name(s) for which the entity is known by' SUP name SINGLE-VALUE )".to_vec()
+                    },
                     b"( 2.5.4.11 NAME ( 'ou' 'organizationalUnitName' ) DESC 'RFC2256: organizational unit this object belongs to' SUP name )".to_vec(),
                     b"( 2.5.4.41 NAME 'name' DESC 'RFC4519: common supertype of name attributes' EQUALITY caseIgnoreMatch SUBSTR caseIgnoreSubstringsMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15{32768} )".to_vec(),
                     b"( 2.5.4.49 NAME 'distinguishedName' DESC 'RFC4519: common supertype of DN attributes' EQUALITY distinguishedNameMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.12 )".to_vec(),
@@ -461,7 +475,7 @@ mod tests {
         core::error::LdapError,
         handler::tests::{
             make_group_search_request, make_user_search_request, setup_bound_admin_handler,
-            setup_bound_readonly_handler,
+            setup_bound_handler_with_group, setup_bound_readonly_handler,
         },
     };
     use chrono::{DateTime, Duration, NaiveDateTime, TimeZone, Utc};
@@ -522,6 +536,85 @@ mod tests {
                 make_search_success()
             ])
         );
+    }
+
+    #[tokio::test]
+    async fn subschema_hides_restricted_attribute_definitions() {
+        for (group, can_read_hidden, group_has_last_name) in [
+            ("regular", false, false),
+            ("lldap_admin", true, false),
+            ("regular", false, true),
+        ] {
+            let mut mock = MockTestBackendHandler::new();
+            mock.expect_get_schema().returning(move || {
+                let attribute = |name: &str, is_visible| AttributeSchema {
+                    name: name.into(),
+                    attribute_type: AttributeType::String,
+                    is_list: false,
+                    is_visible,
+                    is_editable: true,
+                    is_hardcoded: false,
+                    is_readonly: false,
+                };
+                Ok(Schema {
+                    user_attributes: AttributeList {
+                        attributes: vec![
+                            attribute("hidden-user", false),
+                            attribute("visible-user", true),
+                            attribute("last_name", false),
+                        ],
+                    },
+                    group_attributes: AttributeList {
+                        attributes: [
+                            attribute("hidden-group", false),
+                            attribute("visible-group", true),
+                        ]
+                        .into_iter()
+                        .chain(group_has_last_name.then(|| attribute("last_name", true)))
+                        .collect(),
+                    },
+                    extra_user_object_classes: vec![],
+                    extra_group_object_classes: vec![],
+                })
+            });
+            let handler = setup_bound_handler_with_group(mock, group).await;
+            let request = LdapSearchRequest {
+                base: "cn=Subschema".to_string(),
+                scope: LdapSearchScope::Base,
+                aliases: LdapDerefAliases::Never,
+                sizelimit: 0,
+                timelimit: 0,
+                typesonly: false,
+                filter: LdapFilter::Present("objectClass".to_string()),
+                attrs: vec!["*".to_string()],
+            };
+            let result = handler.do_search_or_dse(&request).await.unwrap();
+            let LdapOp::SearchResultEntry(entry) = &result[0] else {
+                panic!("Expected SearchResultEntry");
+            };
+            let definitions = entry
+                .attributes
+                .iter()
+                .filter(|a| a.atype == "attributeTypes" || a.atype == "objectClasses")
+                .flat_map(|a| a.vals.iter())
+                .map(|v| String::from_utf8_lossy(v))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for name in ["hidden-user", "hidden-group"] {
+                assert_eq!(
+                    definitions.contains(name),
+                    can_read_hidden,
+                    "{group}: {name}"
+                );
+            }
+            assert_eq!(
+                definitions.contains("last_name"),
+                can_read_hidden || group_has_last_name
+            );
+            for name in ["visible-user", "visible-group"] {
+                assert!(definitions.contains(name), "{group}: {name}");
+            }
+        }
     }
 
     #[tokio::test]

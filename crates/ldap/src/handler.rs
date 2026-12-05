@@ -150,15 +150,13 @@ impl<Backend: BackendHandler + LoginHandler + OpaqueHandler> LdapHandler<Backend
         } else if is_subschema_entry_request(request) {
             // See RFC4512 section 4.4 "Subschema discovery"
             debug!("Schema request");
+            let user_info = self.user_info.as_ref().ok_or_else(|| LdapError {
+                code: LdapResultCode::InsufficentAccessRights,
+                message: "No user currently bound".to_string(),
+            })?;
             let backend_handler = self
-                .user_info
-                .as_ref()
-                .and_then(|u| self.backend_handler.get_schema_only_handler(u))
-                .ok_or_else(|| LdapError {
-                    code: LdapResultCode::InsufficentAccessRights,
-                    message: "No user currently bound".to_string(),
-                })?;
-
+                .backend_handler
+                .get_user_restricted_lister_handler(user_info);
             let schema = backend_handler.get_schema().await.map_err(|e| LdapError {
                 code: LdapResultCode::OperationsError,
                 message: format!("Unable to get schema: {e:#}"),

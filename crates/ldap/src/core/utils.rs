@@ -226,6 +226,14 @@ pub enum UserFieldType {
 }
 
 pub fn map_user_field(field: &AttributeName, schema: &PublicSchema) -> UserFieldType {
+    let map_attribute = |name: AttributeName| {
+        schema
+            .get_schema()
+            .user_attributes
+            .get_attribute_type(&name)
+            .map(|(t, is_list)| UserFieldType::Attribute(name, t, is_list))
+            .unwrap_or(UserFieldType::NoMatch)
+    };
     match field.as_str() {
         "memberof" | "ismemberof" => UserFieldType::MemberOf,
         "objectclass" => UserFieldType::ObjectClass,
@@ -236,21 +244,9 @@ pub fn map_user_field(field: &AttributeName, schema: &PublicSchema) -> UserField
         "cn" | "displayname" | "display_name" => {
             UserFieldType::PrimaryField(UserColumn::DisplayName)
         }
-        "givenname" | "first_name" | "firstname" => UserFieldType::Attribute(
-            AttributeName::from("first_name"),
-            AttributeType::String,
-            false,
-        ),
-        "sn" | "last_name" | "lastname" => UserFieldType::Attribute(
-            AttributeName::from("last_name"),
-            AttributeType::String,
-            false,
-        ),
-        "avatar" | "jpegphoto" => UserFieldType::Attribute(
-            AttributeName::from("avatar"),
-            AttributeType::JpegPhoto,
-            false,
-        ),
+        "givenname" | "first_name" | "firstname" => map_attribute("first_name".into()),
+        "sn" | "last_name" | "lastname" => map_attribute("last_name".into()),
+        "avatar" | "jpegphoto" => map_attribute("avatar".into()),
         "creationdate" | "createtimestamp" | "creation_date" => {
             UserFieldType::PrimaryField(UserColumn::CreationDate)
         }
@@ -261,12 +257,7 @@ pub fn map_user_field(field: &AttributeName, schema: &PublicSchema) -> UserField
             UserFieldType::PrimaryField(UserColumn::PasswordModifiedDate)
         }
         "entryuuid" | "uuid" => UserFieldType::PrimaryField(UserColumn::Uuid),
-        _ => schema
-            .get_schema()
-            .user_attributes
-            .get_attribute_type(field)
-            .map(|(t, is_list)| UserFieldType::Attribute(field.clone(), t, is_list))
-            .unwrap_or(UserFieldType::NoMatch),
+        _ => map_attribute(field.clone()),
     }
 }
 
