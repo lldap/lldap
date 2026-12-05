@@ -33,21 +33,21 @@ pub struct FormModel {
 
 #[derive(Clone, PartialEq, Properties)]
 pub struct Props {
-    pub on_logged_in: Callback<(String, bool)>,
+    pub on_logged_in: Callback<access_control::ValidationResults>,
     pub password_reset_enabled: bool,
 }
 
 pub enum Msg {
     Update,
     Submit,
-    AuthenticationRefreshResponse(Result<(String, bool)>),
+    AuthenticationRefreshResponse(Result<access_control::ValidationResults>),
     AuthenticationStartResponse(
         (
             opaque::client::login::ClientLogin,
             Result<Box<login::ServerLoginStartResponse>>,
         ),
     ),
-    AuthenticationFinishResponse(Result<(String, bool)>),
+    AuthenticationFinishResponse(Result<access_control::ValidationResults>),
 }
 
 impl CommonComponent<LoginForm> for LoginForm {

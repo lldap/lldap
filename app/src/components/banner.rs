@@ -9,6 +9,7 @@ use yew::{Callback, Properties, function_component, html};
 #[derive(Properties, PartialEq)]
 pub struct Props {
     pub is_admin: bool,
+    pub can_read_all: bool,
     pub username: Option<String>,
     pub on_logged_out: Callback<()>,
 }
@@ -24,16 +25,18 @@ pub fn banner(props: &Props) -> Html {
             </a>
 
             <ul class="nav col-12 col-lg-auto me-lg-auto mb-2 justify-content-center mb-md-0">
+              {if props.can_read_all { html! {
+                <li>
+                  <Link
+                    classes="nav-link px-2 h6"
+                    to={AppRoute::ListUsers}>
+                    <i class="bi-people me-2"></i>
+                    {"Users"}
+                  </Link>
+                </li>
+              } } else { html!{} } }
               {if props.is_admin { html! {
                 <>
-                  <li>
-                    <Link
-                      classes="nav-link px-2 h6"
-                      to={AppRoute::ListUsers}>
-                      <i class="bi-people me-2"></i>
-                      {"Users"}
-                    </Link>
-                  </li>
                   <li>
                     <Link
                       classes="nav-link px-2 h6"

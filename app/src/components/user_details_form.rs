@@ -53,6 +53,8 @@ pub struct Props {
     pub user: User,
     pub user_attributes_schema: Vec<AttributeSchema>,
     pub is_admin: bool,
+    /// Users other than admins can only edit their own details.
+    pub is_own_profile: bool,
     pub is_edited_user_admin: bool,
 }
 
@@ -99,8 +101,11 @@ impl Component for UserDetailsForm {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = &ctx.link();
 
-        let can_edit =
-            |a: &AttributeSchema| (ctx.props().is_admin || a.is_editable) && !a.is_readonly;
+        let can_edit = |a: &AttributeSchema| {
+            (ctx.props().is_admin || (ctx.props().is_own_profile && a.is_editable))
+                && !a.is_readonly
+        };
+        let can_edit_any = ctx.props().user_attributes_schema.iter().any(can_edit);
         let display_field = |a: &AttributeSchema| {
             if can_edit(a) {
                 get_custom_attribute_input(a, &self.user.attributes)
@@ -134,10 +139,12 @@ impl Component for UserDetailsForm {
                       .map(display_field)
                       .collect::<Vec<_>>()
               }
-              <Submit
-                text="Save changes"
-                disabled={self.common.is_task_running()}
-                onclick={link.callback(|e: MouseEvent| {e.prevent_default(); Msg::SubmitClicked})} />
+              {if can_edit_any { html! {
+                <Submit
+                  text="Save changes"
+                  disabled={self.common.is_task_running()}
+                  onclick={link.callback(|e: MouseEvent| {e.prevent_default(); Msg::SubmitClicked})} />
+              }} else { html! {} }}
             </form>
             {
               if let Some(e) = &self.common.error {
