@@ -1,6 +1,7 @@
 # Frequently Asked Questions
 
 - [I can't login](#i-cant-log-in)
+- [LLM usage](#llm-usage)
 - [Discord Integration](#discord-integration)
 - [Migrating from SQLite](#migrating-from-sqlite)
 - How does LLDAP compare [with OpenLDAP](#how-does-lldap-compare-with-openldap)? [With FreeIPA](#how-does-lldap-compare-with-freeipa)? [With Kanidm](#how-does-lldap-compare-with-kanidm)?
@@ -31,6 +32,23 @@ set isn't working, try the following:
 - Make sure you restart the server.
 - If it's still not working, join the
   [Discord server](https://discord.gg/h5PEdRMNyP) to ask for help.
+
+## LLM usage
+
+This project doesn't take a strong stance on LLMs; instead, PRs will be
+evaluated on their own merits: does it do what it intends to, in a simple,
+succinct, well-architected, tested, maintainable way? Is it too verbose
+(comments narrating the code)? Is it under- or over-documented? Is the PR
+description reasonable, but not too verbose?
+
+Every line of code that gets merged is read and understood by a maintainer.
+Large patches will not be merged as-is: split them into smaller, independent
+PRs.
+
+In addition, we expect people to write their own replies to comments on PRs: if
+we wanted to talk to a bot, we have our own. LLM usage for translation to
+English is accepted, as long as you wrote the initial message and request a
+close translation, not a verbose paraphrasing.
 
 ## Discord Integration
 

@@ -33,6 +33,15 @@
   </a>
 </p>
 
+> [!WARNING]
+> **Slowed development!** This project relies on a single maintainer, and life
+> is too busy right now. Expect PR reviews to take months, including for
+> non-critical security fixes.
+
+> [!NOTE]
+> This is not a vibe-coded slop project, but LLM usage is not forbidden. See
+> the [FAQ](docs/faq.md#llm-usage).
+
 - [About](#about)
 - [Installation](docs/install.md)
 - [Usage](#usage)
@@ -49,7 +58,7 @@
 This project is a lightweight authentication server that provides an
 opinionated, simplified LDAP interface for authentication. It integrates with
 many backends, from KeyCloak to Authelia to Nextcloud and
-[more](#compatible-services)!
+[more](#known-compatible-services)!
 
 <img
   src="https://raw.githubusercontent.com/lldap/lldap/master/screenshot.png"
@@ -83,7 +92,7 @@ MySQL/MariaDB or PostgreSQL.
 
 ## Installation
 
-It's possible to install lldap from OCI images ([docker](docs/install.md#with-docker)/[podman](docs/install.md#with-podman)), from [Kubernetes](docs/install.md#with-kubernetes), [TrueNAS](docs/install.md#truenas-scale), or from [a regular distribution package manager](docs/install.md/#from-a-package-repository) (Archlinux, Debian, CentOS, Fedora, OpenSuse, Ubuntu, FreeBSD).
+It's possible to install lldap from OCI images ([docker](docs/install.md#with-docker)/[podman](docs/install.md#with-podman)), from [Kubernetes](docs/install.md#with-kubernetes), [TrueNAS](docs/install.md#truenas-scale), or from [a regular distribution package manager](docs/install.md#from-a-package-repository) (Archlinux, Debian, CentOS, Fedora, OpenSuse, Ubuntu, FreeBSD).
 
 Building [from source](docs/install.md#from-source) and [cross-compiling](docs/install.md#cross-compilation) to a different hardware architecture is also supported.
 
@@ -198,6 +207,7 @@ service that seems definitely incompatible with LLDAP.
 ## Frequently Asked Questions
 
 - [I can't login](docs/faq.md#i-cant-log-in)
+- [LLM usage](docs/faq.md#llm-usage)
 - [Discord Integration](docs/faq.md#discord-integration)
 - [Migrating from SQLite](docs/faq.md#migrating-from-sqlite)
 - How does lldap compare [with OpenLDAP](docs/faq.md#how-does-lldap-compare-with-openldap)? [With FreeIPA](docs/faq.md#how-does-lldap-compare-with-freeipa)? [With Kanidm](docs/faq.md#how-does-lldap-compare-with-kanidm)?
@@ -208,7 +218,10 @@ service that seems definitely incompatible with LLDAP.
 
 ## Contributions
 
-Contributions are welcome! Just fork and open a PR. Or just file a bug.
+Contributions are welcome! Feel free to file a bug or request a feature. You
+can also open a PR, but unless it is very simple or addresses an issue that has
+been accepted by a maintainer, make sure you reach out for an informal design
+review first so we can agree on the plan.
 
 We don't have a code of conduct, just be respectful and remember that it's just
 normal people doing this for free on their free time.
@@ -218,4 +231,4 @@ you change the GraphQL interface, you'll need to regenerate the schema by
 running `./export_schema.sh`.
 
 Join our [Discord server](https://discord.gg/h5PEdRMNyP) if you have any
-questions!
+questions or just to chat!
