@@ -814,7 +814,7 @@ mod tests {
     use lldap_opaque_handler::OpaqueHandler;
     use lldap_sql_backend_handler::{SqlBackendHandler, test_utils::get_initialized_db};
     use std::path::PathBuf;
-    use std::sync::RwLock;
+    use std::sync::{Arc, RwLock};
 
     async fn setup_backend() -> (
         SqlBackendHandler,
@@ -841,7 +841,7 @@ mod tests {
         let state = web::Data::new(AppState::<SqlBackendHandler> {
             backend_handler: AccessControlledBackendHandler::new(handler.clone()),
             jwt_key: jwt_key.clone(),
-            jwt_blacklist: RwLock::new(HashSet::new()),
+            jwt_blacklist: Arc::new(RwLock::new(HashSet::new())),
             server_url: url::Url::parse(server_url).unwrap(),
             assets_path: PathBuf::from("."),
             mail_options: crate::configuration::MailOptions::default(),
