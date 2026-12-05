@@ -63,7 +63,7 @@ pub struct ChangePasswordForm {
 #[derive(Clone, PartialEq, Properties)]
 pub struct Props {
     pub username: String,
-    pub is_admin: bool,
+    pub require_current_password: bool,
     pub on_logged_out: Callback<()>,
 }
 
@@ -89,7 +89,7 @@ impl CommonComponent<ChangePasswordForm> for ChangePasswordForm {
                 if !self.form.validate() {
                     bail!("Check the form for errors");
                 }
-                if ctx.props().is_admin {
+                if !ctx.props().require_current_password {
                     self.handle_msg(ctx, Msg::SubmitNewPassword)
                 } else {
                     let old_password = self.form.model().old_password;
@@ -180,7 +180,7 @@ impl CommonComponent<ChangePasswordForm> for ChangePasswordForm {
                 response?;
                 if get_cookie("user_id")?.as_deref() == Some(ctx.props().username.as_str()) {
                     delete_cookie("user_id")?;
-                    delete_cookie("is_admin")?;
+                    delete_cookie("permission")?;
                     ctx.props().on_logged_out.emit(());
                 } else {
                     ctx.link().history().unwrap().push(AppRoute::UserDetails {
@@ -214,7 +214,7 @@ impl Component for ChangePasswordForm {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let is_admin = ctx.props().is_admin;
+        let require_current_password = ctx.props().require_current_password;
         let link = ctx.link();
         html! {
           <>
@@ -233,7 +233,7 @@ impl Component for ChangePasswordForm {
               } else { html! {} }
             }
             <form class="form">
-              {if !is_admin { html! {
+              {if require_current_password { html! {
                 <Field<FormModel>
                   form={&self.form}
                   required=true

@@ -65,9 +65,15 @@ impl UserTable {
     }
 }
 
+#[derive(Properties, PartialEq)]
+pub struct Props {
+    /// Only admins can delete users.
+    pub is_admin: bool,
+}
+
 impl Component for UserTable {
     type Message = Msg;
-    type Properties = ();
+    type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
         let mut table = UserTable {
@@ -106,7 +112,7 @@ impl UserTable {
                         <th>{"First name"}</th>
                         <th>{"Last name"}</th>
                         <th>{"Creation date"}</th>
-                        <th>{"Delete"}</th>
+                        { if ctx.props().is_admin { html!{ <th>{"Delete"}</th> }} else { html!{} }}
                       </tr>
                     </thead>
                     <tbody>
@@ -132,12 +138,14 @@ impl UserTable {
               <td>{&user.first_name}</td>
               <td>{&user.last_name}</td>
               <td>{&user.creation_date.naive_local().date()}</td>
-              <td>
-                <DeleteUser
-                  username={user.id.clone()}
-                  on_user_deleted={link.callback(Msg::OnUserDeleted)}
-                  on_error={link.callback(Msg::OnError)}/>
-              </td>
+              { if ctx.props().is_admin { html! {
+                <td>
+                  <DeleteUser
+                    username={user.id.clone()}
+                    on_user_deleted={link.callback(Msg::OnUserDeleted)}
+                    on_error={link.callback(Msg::OnError)}/>
+                </td>
+              }} else { html!{} }}
           </tr>
         }
     }

@@ -13,6 +13,7 @@ use crate::{
 };
 use anyhow::{Error, Result, bail};
 use graphql_client::GraphQLQuery;
+use lldap_auth::{access_control::ValidationResults, types::UserId};
 use yew::prelude::*;
 
 #[derive(GraphQLQuery)]
@@ -67,7 +68,8 @@ pub enum Msg {
 #[derive(yew::Properties, Clone, PartialEq, Eq)]
 pub struct Props {
     pub username: String,
-    pub is_admin: bool,
+    /// The logged-in user.
+    pub viewer: ValidationResults,
 }
 
 impl CommonComponent<UserDetails> for UserDetails {
@@ -128,7 +130,7 @@ impl UserDetails {
             let display_name = group.display_name.clone();
             html! {
               <tr key={"groupRow_".to_string() + &display_name}>
-                {if ctx.props().is_admin { html! {
+                {if ctx.props().viewer.is_admin() { html! {
                   <>
                     <td>
                       <Link to={AppRoute::GroupDetails{group_id: group.id}}>
@@ -157,7 +159,7 @@ impl UserDetails {
                 <thead>
                   <tr key="headerRow">
                     <th>{"Group"}</th>
-                    { if ctx.props().is_admin { html!{ <th></th> }} else { html!{} }}
+                    { if ctx.props().viewer.is_admin() { html!{ <th></th> }} else { html!{} }}
                   </tr>
                 </thead>
                 <tbody>
@@ -179,7 +181,7 @@ impl UserDetails {
 
     fn view_add_group_button(&self, ctx: &Context<Self>, u: &User) -> Html {
         let link = &ctx.link();
-        if ctx.props().is_admin {
+        if ctx.props().viewer.is_admin() {
             html! {
                 <AddUserToGroupComponent
                     username={u.id.clone()}
@@ -213,25 +215,30 @@ impl Component for UserDetails {
     fn view(&self, ctx: &Context<Self>) -> Html {
         match (&self.user_and_schema, &self.common.error) {
             (Some((u, schema)), error) => {
+                let viewer = &ctx.props().viewer;
+                let is_edited_user_admin = u.groups.iter().any(|g| g.display_name == "lldap_admin");
                 html! {
                   <>
                     <h3>{u.id.to_string()}</h3>
-                    <div class="d-flex flex-row-reverse">
-                      <Link
-                        to={AppRoute::ChangePassword{user_id: u.id.clone()}}
-                        classes="btn btn-secondary">
-                        <i class="bi-key me-2"></i>
-                        {"Modify password"}
-                      </Link>
-                    </div>
+                    {if viewer.can_change_password(&UserId::new(&u.id), is_edited_user_admin) { html! {
+                      <div class="d-flex flex-row-reverse">
+                        <Link
+                          to={AppRoute::ChangePassword{user_id: u.id.clone()}}
+                          classes="btn btn-secondary">
+                          <i class="bi-key me-2"></i>
+                          {"Modify password"}
+                        </Link>
+                      </div>
+                    }} else { html! {} }}
                     <div>
                       <h5 class="row m-3 fw-bold">{"User details"}</h5>
                     </div>
                     <UserDetailsForm
                       user={u.clone()}
                       user_attributes_schema={schema.clone()}
-                      is_admin={ctx.props().is_admin}
-                      is_edited_user_admin={u.groups.iter().any(|g| g.display_name == "lldap_admin")}
+                      is_admin={viewer.is_admin()}
+                      is_own_profile={viewer.user == UserId::new(&u.id)}
+                      is_edited_user_admin={is_edited_user_admin}
                     />
                     {self.view_group_memberships(ctx, u)}
                     {self.view_add_group_button(ctx, u)}

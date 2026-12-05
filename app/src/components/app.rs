@@ -17,10 +17,11 @@ use crate::{
         user_schema_table::ListUserSchema,
         user_table::UserTable,
     },
-    infra::{api::HostService, cookies::get_cookie},
+    infra::{api::HostService, permission::logged_in_user_from_cookies},
 };
 
 use gloo_console::error;
+use lldap_auth::{access_control::ValidationResults, types::UserId};
 use lldap_frontend_options::Options;
 use yew::{
     Context, function_component,
@@ -43,13 +44,13 @@ pub fn app_container() -> Html {
 }
 
 pub struct App {
-    user_info: Option<(String, bool)>,
+    user_info: Option<ValidationResults>,
     redirect_to: Option<AppRoute>,
     password_reset_enabled: Option<bool>,
 }
 
 pub enum Msg {
-    Login((String, bool)),
+    Login(ValidationResults),
     Logout,
     SettingsReceived(anyhow::Result<Options>),
 }
@@ -60,19 +61,10 @@ impl Component for App {
 
     fn create(ctx: &Context<Self>) -> Self {
         let app = Self {
-            user_info: get_cookie("user_id")
-                .unwrap_or_else(|e| {
-                    error!(&e.to_string());
-                    None
-                })
-                .and_then(|u| {
-                    get_cookie("is_admin")
-                        .map(|so| so.map(|s| (u, s == "true")))
-                        .unwrap_or_else(|e| {
-                            error!(&e.to_string());
-                            None
-                        })
-                }),
+            user_info: logged_in_user_from_cookies().unwrap_or_else(|e| {
+                error!(&e.to_string());
+                None
+            }),
             redirect_to: Self::get_redirect_route(ctx),
             password_reset_enabled: None,
         };
@@ -85,17 +77,10 @@ impl Component for App {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         let history = ctx.link().history().unwrap();
         match msg {
-            Msg::Login((user_name, is_admin)) => {
-                self.user_info = Some((user_name.clone(), is_admin));
-                history.push(self.redirect_to.take().unwrap_or_else(|| {
-                    if is_admin {
-                        AppRoute::ListUsers
-                    } else {
-                        AppRoute::UserDetails {
-                            user_id: user_name.clone(),
-                        }
-                    }
-                }));
+            Msg::Login(user_info) => {
+                let landing_page = Self::landing_page(&user_info);
+                self.user_info = Some(user_info);
+                history.push(self.redirect_to.take().unwrap_or(landing_page));
             }
             Msg::Logout => {
                 self.user_info = None;
@@ -115,16 +100,18 @@ impl Component for App {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link().clone();
         let is_admin = self.is_admin();
-        let username = self.user_info.clone().map(|(username, _)| username);
+        let can_read_all = self.user_info.as_ref().is_some_and(|u| u.can_read_all());
+        let username = self.user_info.as_ref().map(|u| u.user.to_string());
+        let user_info = self.user_info.clone();
         let password_reset_enabled = self.password_reset_enabled;
         html! {
           <div>
-            <Banner is_admin={is_admin} username={username} on_logged_out={link.callback(|_| Msg::Logout)} />
+            <Banner is_admin={is_admin} can_read_all={can_read_all} username={username} on_logged_out={link.callback(|_| Msg::Logout)} />
             <div class="container py-3 bg-kug">
               <div class="row justify-content-center" style="padding-bottom: 80px;">
                 <main class="py-3">
                   <Switch<AppRoute>
-                    render={Switch::render(move |routes| Self::dispatch_route(routes, &link, is_admin, password_reset_enabled))}
+                    render={Switch::render(move |routes| Self::dispatch_route(routes, &link, user_info.as_ref(), password_reset_enabled))}
                   />
                 </main>
               </div>
@@ -168,18 +155,21 @@ impl App {
             (None, _, _) | (_, None, _) => Some(AppRoute::Login),
             // User is logged in, a URL was given, don't redirect.
             (_, Some(_), Some(_)) => None,
-            (_, Some((user_name, is_admin)), None) => {
-                if *is_admin {
-                    Some(AppRoute::ListUsers)
-                } else {
-                    Some(AppRoute::UserDetails {
-                        user_id: user_name.clone(),
-                    })
-                }
-            }
+            (_, Some(user_info), None) => Some(Self::landing_page(user_info)),
         };
         if let Some(redirect_to) = redirection {
             history.push(redirect_to);
+        }
+    }
+
+    /// Users who can see everyone land on the user list, the others on their own page.
+    fn landing_page(user_info: &ValidationResults) -> AppRoute {
+        if user_info.can_read_all() {
+            AppRoute::ListUsers
+        } else {
+            AppRoute::UserDetails {
+                user_id: user_info.user.to_string(),
+            }
         }
     }
 
@@ -196,9 +186,10 @@ impl App {
     fn dispatch_route(
         switch: &AppRoute,
         link: &Scope<Self>,
-        is_admin: bool,
+        user_info: Option<&ValidationResults>,
         password_reset_enabled: Option<bool>,
     ) -> Html {
+        let is_admin = user_info.is_some_and(|u| u.is_admin());
         match switch {
             AppRoute::Login => html! {
                 <LoginForm on_logged_in={link.callback(Msg::Login)} password_reset_enabled={password_reset_enabled.unwrap_or(false)}/>
@@ -215,12 +206,16 @@ impl App {
                       </Link>
                     }
                 };
-                html! {
-                  <div>
-                    { user_button("top-create-user") }
-                    <UserTable />
-                    { user_button("bottom-create-user") }
-                  </div>
+                if is_admin {
+                    html! {
+                      <div>
+                        { user_button("top-create-user") }
+                        <UserTable is_admin=true />
+                        { user_button("bottom-create-user") }
+                      </div>
+                    }
+                } else {
+                    html! { <UserTable is_admin=false /> }
                 }
             }
             AppRoute::CreateGroup => html! {
@@ -258,18 +253,26 @@ impl App {
             AppRoute::GroupDetails { group_id } => html! {
                 <GroupDetails group_id={*group_id} is_admin={is_admin} />
             },
-            AppRoute::UserDetails { user_id } => match Self::decode_user_id(user_id) {
-                Some(decoded_id) => html! {
-                    <UserDetails username={decoded_id} is_admin={is_admin} />
+            AppRoute::UserDetails { user_id } => match (Self::decode_user_id(user_id), user_info) {
+                (Some(decoded_id), Some(viewer)) => html! {
+                    <UserDetails username={decoded_id} viewer={viewer.clone()} />
                 },
-                None => html! { <Redirect to={AppRoute::Login} /> },
+                _ => html! { <Redirect to={AppRoute::Login} /> },
             },
-            AppRoute::ChangePassword { user_id } => match Self::decode_user_id(user_id) {
-                Some(decoded_id) => html! {
-                    <ChangePasswordForm username={decoded_id} is_admin={is_admin} on_logged_out={link.callback(|_| Msg::Logout)} />
-                },
-                None => html! { <Redirect to={AppRoute::Login} /> },
-            },
+            AppRoute::ChangePassword { user_id } => {
+                match (Self::decode_user_id(user_id), user_info) {
+                    (Some(decoded_id), Some(viewer)) => {
+                        // Only users changing their own password confirm the current one (admins never
+                        // had to). Password managers set other users' passwords like admins do.
+                        let require_current_password =
+                            !viewer.is_admin() && viewer.user == UserId::new(&decoded_id);
+                        html! {
+                            <ChangePasswordForm username={decoded_id} require_current_password={require_current_password} on_logged_out={link.callback(|_| Msg::Logout)} />
+                        }
+                    }
+                    _ => html! { <Redirect to={AppRoute::Login} /> },
+                }
+            }
             AppRoute::StartResetPassword => match password_reset_enabled {
                 Some(true) => html! { <ResetPasswordStep1Form /> },
                 Some(false) => {
@@ -313,9 +316,6 @@ impl App {
     }
 
     fn is_admin(&self) -> bool {
-        match &self.user_info {
-            None => false,
-            Some((_, is_admin)) => *is_admin,
-        }
+        self.user_info.as_ref().is_some_and(|u| u.is_admin())
     }
 }

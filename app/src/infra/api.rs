@@ -1,8 +1,11 @@
-use super::cookies::set_cookie;
+use super::{
+    cookies::set_cookie,
+    permission::{logged_in_user, permission_from_groups, permission_to_cookie},
+};
 use anyhow::{Context, Result, anyhow};
 use gloo_net::http::{Method, RequestBuilder};
 use graphql_client::GraphQLQuery;
-use lldap_auth::{JWTClaims, login, registration};
+use lldap_auth::{JWTClaims, access_control::ValidationResults, login, registration};
 
 use lldap_frontend_options::Options;
 use serde::{Serialize, de::DeserializeOwned};
@@ -77,12 +80,18 @@ async fn call_server_empty_response_with_error_message<Body: Serialize>(
     call_server(url, request, error_message).await.map(|_| ())
 }
 
-fn set_cookies_from_jwt(response: login::ServerLoginResponse) -> Result<(String, bool)> {
+fn set_cookies_from_jwt(response: login::ServerLoginResponse) -> Result<ValidationResults> {
     let jwt_claims = get_claims_from_jwt(response.token.as_str()).context("Could not parse JWT")?;
-    let is_admin = jwt_claims.groups.contains("lldap_admin");
+    let permission = permission_from_groups(&jwt_claims.groups);
     set_cookie("user_id", &jwt_claims.user, &jwt_claims.exp)
-        .map(|_| set_cookie("is_admin", &is_admin.to_string(), &jwt_claims.exp))
-        .map(|_| (jwt_claims.user.clone(), is_admin))
+        .and_then(|_| {
+            set_cookie(
+                "permission",
+                permission_to_cookie(permission),
+                &jwt_claims.exp,
+            )
+        })
+        .map(|_| logged_in_user(&jwt_claims.user, permission))
         .context("Error setting cookie")
 }
 
@@ -128,7 +137,9 @@ impl HostService {
         .await
     }
 
-    pub async fn login_finish(request: login::ClientLoginFinishRequest) -> Result<(String, bool)> {
+    pub async fn login_finish(
+        request: login::ClientLoginFinishRequest,
+    ) -> Result<ValidationResults> {
         call_server_json_with_error_message::<login::ServerLoginResponse, _>(
             &(base_url() + "/auth/opaque/login/finish"),
             RequestType::Post(request),
@@ -169,7 +180,7 @@ impl HostService {
         .await
     }
 
-    pub async fn refresh() -> Result<(String, bool)> {
+    pub async fn refresh() -> Result<ValidationResults> {
         call_server_json_with_error_message::<login::ServerLoginResponse, _>(
             &(base_url() + "/auth/refresh"),
             GET_REQUEST,
