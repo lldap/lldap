@@ -507,6 +507,23 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn test_unknown_extended_operation() {
+        let mut ldap_handler =
+            LdapHandler::new_for_tests(MockTestBackendHandler::new(), "dc=example,dc=com");
+        let request = LdapOp::ExtendedRequest(LdapExtendedRequest {
+            name: "1.3.6.1.4.1.99999.9.9".to_string(),
+            value: None,
+        });
+        assert_eq!(
+            ldap_handler.handle_ldap_message(request).await,
+            Some(vec![make_extended_response(
+                LdapResultCode::ProtocolError,
+                "Unsupported extended operation: 1.3.6.1.4.1.99999.9.9".to_string(),
+            )])
+        );
+    }
+
+    #[tokio::test]
     async fn test_whoami_bound() {
         let mock = MockTestBackendHandler::new();
         let mut ldap_handler = setup_bound_admin_handler(mock).await;
