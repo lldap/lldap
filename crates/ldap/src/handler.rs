@@ -269,7 +269,7 @@ impl<Backend: BackendHandler + LoginHandler + OpaqueHandler> LdapHandler<Backend
                 vec![make_extended_response(LdapResultCode::Success, authz_id)]
             }
             _ => vec![make_extended_response(
-                LdapResultCode::UnwillingToPerform,
+                LdapResultCode::ProtocolError,
                 format!("Unsupported extended operation: {}", &request.name),
             )],
         }
@@ -502,6 +502,23 @@ pub mod tests {
             Some(vec![make_extended_response(
                 LdapResultCode::Success,
                 "".to_string(),
+            )])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_unknown_extended_operation() {
+        let mut ldap_handler =
+            LdapHandler::new_for_tests(MockTestBackendHandler::new(), "dc=example,dc=com");
+        let request = LdapOp::ExtendedRequest(LdapExtendedRequest {
+            name: "1.3.6.1.4.1.99999.9.9".to_string(),
+            value: None,
+        });
+        assert_eq!(
+            ldap_handler.handle_ldap_message(request).await,
+            Some(vec![make_extended_response(
+                LdapResultCode::ProtocolError,
+                "Unsupported extended operation: 1.3.6.1.4.1.99999.9.9".to_string(),
             )])
         );
     }
