@@ -895,4 +895,69 @@ mod tests {
             Ok(())
         });
     }
+
+    #[test]
+    fn connection_handler_threads_defaults_to_one() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("LLDAP_KEY_SEED", "a123");
+            jail.set_env("LLDAP_JWT_SECRET", "secret");
+            jail.create_file("lldap_config.toml", "")?;
+            let config = init(default_run_opts()).unwrap();
+            assert_eq!(config.advanced.connection_handler_threads, 1);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn connection_handler_threads_from_config_file() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("LLDAP_KEY_SEED", "a123");
+            jail.set_env("LLDAP_JWT_SECRET", "secret");
+            jail.create_file(
+                "lldap_config.toml",
+                "[advanced]\nconnection_handler_threads = 4\n",
+            )?;
+            let config = init(default_run_opts()).unwrap();
+            assert_eq!(config.advanced.connection_handler_threads, 4);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn connection_handler_threads_from_env() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("LLDAP_KEY_SEED", "a123");
+            jail.set_env("LLDAP_JWT_SECRET", "secret");
+            jail.set_env("LLDAP_ADVANCED__CONNECTION_HANDLER_THREADS", "3");
+            jail.create_file(
+                "lldap_config.toml",
+                "[advanced]\nconnection_handler_threads = 4\n",
+            )?;
+            let config = init(default_run_opts()).unwrap();
+            assert_eq!(config.advanced.connection_handler_threads, 3);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn connection_handler_threads_zero_is_rejected() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("LLDAP_KEY_SEED", "a123");
+            jail.set_env("LLDAP_JWT_SECRET", "secret");
+            jail.create_file(
+                "lldap_config.toml",
+                "[advanced]\nconnection_handler_threads = 0\n",
+            )?;
+            let error_message = init(default_run_opts()).unwrap_err().to_string();
+            assert!(
+                error_message.contains("connection_handler_threads must be 1 or more"),
+                "{error_message}"
+            );
+            Ok(())
+        });
+    }
 }
