@@ -4,6 +4,7 @@ use crate::infra::{
     cookies::{delete_cookie, get_cookie},
 };
 use anyhow::{Result, anyhow};
+use gloo_console::error;
 use yew::prelude::*;
 
 pub struct LogoutButton {
@@ -18,6 +19,15 @@ pub struct Props {
 pub enum Msg {
     LogoutRequested,
     LogoutCompleted(Result<()>),
+    TrustedHeaderLogoutCompleted(String, Result<()>),
+}
+
+fn redirect_to(redirect_url: &str) -> Result<()> {
+    web_sys::window()
+        .ok_or_else(|| anyhow!("Could not access browser window"))?
+        .location()
+        .set_href(redirect_url)
+        .map_err(|_| anyhow!("Could not redirect to logout URL"))
 }
 
 impl CommonComponent<LogoutButton> for LogoutButton {
@@ -33,11 +43,13 @@ impl CommonComponent<LogoutButton> for LogoutButton {
                     delete_cookie("is_admin")?;
                     let _ = delete_cookie("trusted_header_logout_url");
 
-                    web_sys::window()
-                        .ok_or_else(|| anyhow!("Could not access browser window"))?
-                        .location()
-                        .set_href(&redirect_url)
-                        .map_err(|_| anyhow!("Could not redirect to logout URL"))?;
+                    // The proxy owns the session, but this browser may still
+                    // hold password-based cookies. Revoke those server-side
+                    // before handing control to the proxy.
+                    self.common
+                        .call_backend(ctx, HostService::logout(), move |res| {
+                            Msg::TrustedHeaderLogoutCompleted(redirect_url, res)
+                        });
                 } else {
                     self.common
                         .call_backend(ctx, HostService::logout(), Msg::LogoutCompleted);
@@ -49,6 +61,14 @@ impl CommonComponent<LogoutButton> for LogoutButton {
                 delete_cookie("is_admin")?;
                 let _ = delete_cookie("trusted_header_logout_url");
                 ctx.props().on_logged_out.emit(());
+            }
+            Msg::TrustedHeaderLogoutCompleted(redirect_url, res) => {
+                if let Err(e) = res {
+                    // There may be no password-based session to revoke. The
+                    // proxy is still the authority for this logout.
+                    error!(&e.to_string());
+                }
+                redirect_to(&redirect_url)?;
             }
         }
         Ok(false)
