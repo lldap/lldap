@@ -18,8 +18,13 @@ fn set_cookie_raw(cookie_name: &str, value: &str, expires: Option<&str>) -> Resu
     let expires = expires
         .map(|expires| format!("; expires={expires}"))
         .unwrap_or_default();
+    let secure = web_sys::window()
+        .and_then(|w| w.location().protocol().ok())
+        .filter(|protocol| protocol == "https:")
+        .map(|_| "; secure")
+        .unwrap_or_default();
     let cookie_string = format!(
-        "{}={}{}; sameSite=Strict; path={}/",
+        "{}={}{}; sameSite=Strict; path={}/{secure}",
         cookie_name,
         web_sys::js_sys::encode_uri_component(value),
         expires,
