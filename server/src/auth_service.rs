@@ -252,10 +252,17 @@ where
     }
 
     let user_id = UserId::new(username);
-    let groups = data
-        .get_readonly_handler()
-        .get_user_groups(&user_id)
-        .await?;
+    let groups = match data.get_readonly_handler().get_user_groups(&user_id).await {
+        Ok(groups) => groups,
+        // Do not reveal through the status code whether an asserted identity
+        // exists in the directory.
+        Err(DomainError::EntityNotFound(_)) => {
+            return Err(TcpError::UnauthorizedError(
+                "Unknown user in trusted header".to_string(),
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    };
 
     Ok((user_id, groups))
 }
@@ -1559,6 +1566,24 @@ mod trusted_header_tests {
         let trusted_proxies = ["192.0.2.0/24".parse().unwrap()];
 
         assert!(validate_trusted_proxy(client_ip, &trusted_proxies).is_ok());
+    }
+
+    #[actix_web::test]
+    async fn unknown_trusted_header_user_returns_unauthorized() {
+        let fixture = AuthTestFixture::new().await;
+        let (request, mut payload) = actix_test::TestRequest::default()
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .insert_header(("Remote-User", "does-not-exist"))
+            .to_http_parts();
+
+        let error = get_validation_results(&fixture.data, &request, &mut payload)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error.as_response_error().status_code(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     #[actix_web::test]
