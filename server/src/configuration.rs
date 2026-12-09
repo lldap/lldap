@@ -762,6 +762,11 @@ where
         }
         config.trusted_header_options.logout_url = Some(logout_url.to_string());
     }
+    if config.trusted_header_options.enabled {
+        eprintln!(
+            "WARNING: trusted header authentication is enabled, but the password login endpoints remain active. If you require MFA, block /auth/opaque/login/finish and /auth/simple/login at your proxy."
+        );
+    }
     if config.smtp_options.tls_required.is_some() {
         println!(
             "DEPRECATED: smtp_options.tls_required field is deprecated, it never did anything. You can replace it with smtp_options.smtp_encryption."
