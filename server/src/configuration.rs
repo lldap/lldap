@@ -742,6 +742,26 @@ where
     if config.advanced.connection_handler_threads == 0 {
         bail!("advanced.connection_handler_threads must be 1 or more");
     }
+    if let Some(logout_url) = config.trusted_header_options.logout_url.take() {
+        let logout_url = logout_url.trim();
+        if logout_url.is_empty() {
+            bail!("trusted_header_options.logout_url must not be empty");
+        }
+        if logout_url.starts_with("//") {
+            bail!(
+                "trusted_header_options.logout_url must not be protocol-relative; use an absolute http(s) URL or a path starting with '/'"
+            );
+        }
+        if !logout_url.starts_with('/') {
+            let parsed = Url::parse(logout_url).with_context(|| {
+                "trusted_header_options.logout_url must be an absolute http(s) URL or a path starting with '/'"
+            })?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                bail!("trusted_header_options.logout_url must use the http or https scheme");
+            }
+        }
+        config.trusted_header_options.logout_url = Some(logout_url.to_string());
+    }
     if config.smtp_options.tls_required.is_some() {
         println!(
             "DEPRECATED: smtp_options.tls_required field is deprecated, it never did anything. You can replace it with smtp_options.smtp_encryption."
@@ -974,6 +994,43 @@ mod tests {
                 "127.0.0.1/32,::1/128",
             );
             assert!(init(default_run_opts()).is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn trusted_header_logout_url_is_validated() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("LLDAP_KEY_SEED", "test-key-seed");
+            jail.set_env("LLDAP_JWT_SECRET", "test-jwt-secret");
+            jail.create_file("lldap_config.toml", "")?;
+
+            for unsafe_url in [
+                "javascript:alert(1)",
+                "data:text/html,<script>alert(1)</script>",
+                "//evil.example/logout",
+                "  ",
+            ] {
+                jail.set_env("LLDAP_TRUSTED_HEADER_OPTIONS__LOGOUT_URL", unsafe_url);
+                assert!(init(default_run_opts()).is_err(), "{unsafe_url}");
+            }
+
+            for safe_url in [
+                "https://example.com/logout",
+                "http://proxy/logout",
+                "/logout",
+            ] {
+                jail.set_env("LLDAP_TRUSTED_HEADER_OPTIONS__LOGOUT_URL", safe_url);
+                assert_eq!(
+                    init(default_run_opts())
+                        .unwrap()
+                        .trusted_header_options
+                        .logout_url
+                        .as_deref(),
+                    Some(safe_url)
+                );
+            }
             Ok(())
         });
     }

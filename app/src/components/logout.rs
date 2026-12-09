@@ -22,11 +22,39 @@ pub enum Msg {
     TrustedHeaderLogoutCompleted(String, Result<()>),
 }
 
+/// Only follow absolute http(s) URLs and same-origin absolute paths.
+fn is_safe_logout_url(url: &str) -> bool {
+    let url = url.trim();
+    if url.is_empty() || url.starts_with("//") {
+        return false;
+    }
+    if url.starts_with('/') {
+        return true;
+    }
+    match url.split_once(':') {
+        Some((scheme, _)) if !scheme.contains('/') => {
+            matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
+        }
+        _ => true,
+    }
+}
+
 fn redirect_to(redirect_url: &str) -> Result<()> {
+    let fallback;
+    let target = if is_safe_logout_url(redirect_url) {
+        redirect_url
+    } else {
+        error!("Refusing to redirect to an unsafe logout URL");
+        fallback = format!(
+            "{}/login",
+            yew_router::utils::base_url().unwrap_or_default()
+        );
+        &fallback
+    };
     web_sys::window()
         .ok_or_else(|| anyhow!("Could not access browser window"))?
         .location()
-        .set_href(redirect_url)
+        .set_href(target)
         .map_err(|_| anyhow!("Could not redirect to logout URL"))
 }
 
