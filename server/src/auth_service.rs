@@ -159,12 +159,12 @@ async fn get_refresh<Backend>(
 where
     Backend: TcpBackendHandler + BackendHandler + 'static,
 {
-    if data.trusted_header_options.enabled
-        && let Some(header_value) = request
-            .headers()
-            .get(&data.trusted_header_options.header_name)
-    {
-        return get_trusted_header_refresh_response(&data, &request, header_value).await;
+    match get_trusted_header_value(&data, &request) {
+        Ok(Some(header_value)) => {
+            return get_trusted_header_refresh_response(&data, &request, header_value).await;
+        }
+        Ok(None) => {}
+        Err(e) => return Err(e),
     }
     try_refresh_token(&data, &request).await
 }
@@ -258,6 +258,30 @@ where
         .await?;
 
     Ok((user_id, groups))
+}
+
+/// Returns the trusted-header value for this request, if trusted header
+/// authentication is enabled and the header is present.
+///
+/// Rejects requests that carry more than one header value. Proxies must send
+/// exactly one, otherwise a client-supplied value could shadow the value set by
+/// the proxy depending on header ordering.
+fn get_trusted_header_value<'a, Backend>(
+    data: &web::Data<AppState<Backend>>,
+    request: &'a HttpRequest,
+) -> Result<Option<&'a HeaderValue>, TcpError> {
+    if !data.trusted_header_options.enabled {
+        return Ok(None);
+    }
+    let header_name = &data.trusted_header_options.header_name;
+    let mut values = request.headers().get_all(header_name);
+    let first = values.next();
+    if values.next().is_some() {
+        return Err(TcpError::UnauthorizedError(format!(
+            "Multiple `{header_name}` headers received; the trusted proxy must send exactly one"
+        )));
+    }
+    Ok(first)
 }
 
 fn validate_trusted_proxy(client_ip: IpAddr, trusted_proxies: &[ipnet::IpNet]) -> TcpResult<()> {
@@ -764,12 +788,12 @@ pub(crate) async fn get_validation_results<Backend: TcpBackendHandler + BackendH
     request: &HttpRequest,
     payload: &mut actix_http::Payload,
 ) -> Result<ValidationResults, actix_web::Error> {
-    if data.trusted_header_options.enabled
-        && let Some(header_value) = request
-            .headers()
-            .get(&data.trusted_header_options.header_name)
-    {
-        return check_if_trusted_header_is_valid(data, request, header_value).await;
+    match get_trusted_header_value(data, request) {
+        Ok(Some(header_value)) => {
+            return check_if_trusted_header_is_valid(data, request, header_value).await;
+        }
+        Ok(None) => {}
+        Err(e) => return Err(ErrorUnauthorized(e.to_string())),
     }
     let bearer = BearerAuth::from_request(request, payload).await?;
     check_if_token_is_valid(data.get_ref(), bearer.token()).await
@@ -1535,6 +1559,25 @@ mod trusted_header_tests {
         let trusted_proxies = ["192.0.2.0/24".parse().unwrap()];
 
         assert!(validate_trusted_proxy(client_ip, &trusted_proxies).is_ok());
+    }
+
+    #[actix_web::test]
+    async fn duplicate_trusted_header_is_rejected() {
+        let fixture = AuthTestFixture::new().await;
+        let (request, mut payload) = actix_test::TestRequest::default()
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .insert_header(("Remote-User", HEADER_USER))
+            .append_header(("Remote-User", "someone-else"))
+            .to_http_parts();
+
+        let error = get_validation_results(&fixture.data, &request, &mut payload)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error.as_response_error().status_code(),
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     #[actix_web::test]
