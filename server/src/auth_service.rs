@@ -693,12 +693,7 @@ where
 {
     use actix_web::FromRequest;
     let inner_payload = &mut payload.into_inner();
-    let bearer = BearerAuth::from_request(&request, inner_payload)
-        .await
-        .map_err(|_| {
-            TcpError::UnauthorizedError("Not authorized to change the user's password".to_string())
-        })?;
-    let validation_result = check_if_token_is_valid(&data, bearer.token())
+    let validation_result = get_validation_results(&data, &request, inner_payload)
         .await
         .map_err(|_| {
             TcpError::UnauthorizedError("Not authorized to change the user's password".to_string())
