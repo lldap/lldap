@@ -28,7 +28,13 @@ listed in `trusted_proxies`.
    endpoints (`/auth/opaque/login/finish` and `/auth/simple/login`) at the
    proxy. Otherwise, users can still log in with only their password. Don't
    block `/auth/opaque/login/start`, because the password change form uses it
-   to check the current password.
+   to check the current password. LLDAP prints a startup warning while trusted
+   headers are enabled and those endpoints are still reachable.
+4. CSRF protection moves to the proxy. With password login, LLDAP's
+   `SameSite=Strict` session cookies protect state-changing requests. In
+   trusted-header mode the proxy authenticates the request instead, so LLDAP
+   cannot rely on those cookies. Configure the proxy's session cookie as
+   `SameSite` and/or make the proxy reject cross-site state-changing requests.
 
 ## How it works
 
@@ -38,6 +44,8 @@ When a request carries the header (by default "Remote-User"):
   never looks at "X-Forwarded-For" or similar headers, which anyone can forge.
 - If the address is not trusted, the request is rejected. It does _not_ fall
   back to token authentication.
+- If the request carries more than one such header, it is rejected. The proxy
+  must send exactly one value.
 - Otherwise, the user named in the header is logged in, with the same rights
   as if they had logged in with their password.
 
