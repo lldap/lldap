@@ -1,7 +1,7 @@
 use crate::{
     cli::{
         GeneralConfigOpts, HealthcheckOpts, LdapsOpts, RunOpts, SmtpEncryption, SmtpOpts,
-        TestEmailOpts, TrueFalseAlways,
+        TestEmailOpts, TrueFalseAlways, TrustedHeaderOpts,
     },
     database_string::DatabaseUrl,
 };
@@ -11,6 +11,7 @@ use figment::{
     providers::{Env, Format, Serialized, Toml},
 };
 use figment_file_provider_adapter::FileAdapter;
+use ipnet::IpNet;
 use lldap_auth::opaque::{
     KeyPair,
     server::{ServerSetup, generate_random_private_key},
@@ -113,6 +114,25 @@ impl std::default::Default for HealthcheckOptions {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, derive_builder::Builder)]
+#[builder(pattern = "owned")]
+pub struct TrustedHeaderOptions {
+    #[builder(default = "false")]
+    pub enabled: bool,
+    #[builder(default = r#"String::from("Remote-User")"#)]
+    pub header_name: String,
+    #[builder(default = "None")]
+    pub logout_url: Option<String>,
+    #[builder(default = r#"vec!["127.0.0.0/8".parse().unwrap(), "::1/128".parse().unwrap()]"#)]
+    pub trusted_proxies: Vec<IpNet>,
+}
+
+impl std::default::Default for TrustedHeaderOptions {
+    fn default() -> Self {
+        TrustedHeaderOptionsBuilder::default().build().unwrap()
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize, derive_more::Debug)]
 #[debug(r#""{_0}""#)]
 pub struct HttpUrl(pub Url);
@@ -164,6 +184,8 @@ pub struct Configuration {
     pub ldaps_options: LdapsOptions,
     #[builder(default)]
     pub advanced: AdvancedOptions,
+    #[builder(default)]
+    pub trusted_header_options: TrustedHeaderOptions,
     #[builder(default = r#"HttpUrl(Url::parse("http://localhost").unwrap())"#)]
     pub http_url: HttpUrl,
     #[debug(skip)]
@@ -482,6 +504,7 @@ impl ConfigOverrider for RunOpts {
 
         self.smtp_opts.override_config(config);
         self.ldaps_opts.override_config(config);
+        self.trusted_header_opts.override_config(config);
     }
 }
 
@@ -507,6 +530,35 @@ impl ConfigOverrider for LdapsOpts {
         self.ldaps_key_file
             .as_ref()
             .inspect(|path| config.ldaps_options.key_file.clone_from(path));
+    }
+}
+
+impl ConfigOverrider for TrustedHeaderOpts {
+    fn override_config(&self, config: &mut Configuration) {
+        self.trusted_header_enabled
+            .inspect(|&enabled| config.trusted_header_options.enabled = enabled);
+
+        self.trusted_header_name.as_ref().inspect(|header_name| {
+            config
+                .trusted_header_options
+                .header_name
+                .clone_from(header_name)
+        });
+
+        self.trusted_header_logout_url
+            .as_ref()
+            .inspect(|logout_url| {
+                config.trusted_header_options.logout_url = Some(logout_url.to_string())
+            });
+
+        self.trusted_header_trusted_proxies
+            .as_ref()
+            .inspect(|trusted_proxies| {
+                config
+                    .trusted_header_options
+                    .trusted_proxies
+                    .clone_from(trusted_proxies);
+            });
     }
 }
 
@@ -689,6 +741,31 @@ where
         .ok_or_else(|| anyhow!("{}", generate_jwt_sample_error()))?;
     if config.advanced.connection_handler_threads == 0 {
         bail!("advanced.connection_handler_threads must be 1 or more");
+    }
+    if let Some(logout_url) = config.trusted_header_options.logout_url.take() {
+        let logout_url = logout_url.trim();
+        if logout_url.is_empty() {
+            bail!("trusted_header_options.logout_url must not be empty");
+        }
+        if logout_url.starts_with("//") {
+            bail!(
+                "trusted_header_options.logout_url must not be protocol-relative; use an absolute http(s) URL or a path starting with '/'"
+            );
+        }
+        if !logout_url.starts_with('/') {
+            let parsed = Url::parse(logout_url).with_context(|| {
+                "trusted_header_options.logout_url must be an absolute http(s) URL or a path starting with '/'"
+            })?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                bail!("trusted_header_options.logout_url must use the http or https scheme");
+            }
+        }
+        config.trusted_header_options.logout_url = Some(logout_url.to_string());
+    }
+    if config.trusted_header_options.enabled {
+        eprintln!(
+            "WARNING: trusted header authentication is enabled, but the password login endpoints remain active. If you require MFA, block /auth/opaque/login/finish and /auth/simple/login at your proxy."
+        );
     }
     if config.smtp_options.tls_required.is_some() {
         println!(
@@ -892,6 +969,95 @@ mod tests {
                 error_message.contains("but it used to come from default key file",),
                 "{error_message}"
             );
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn trusted_proxies_env_uses_array_syntax() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("LLDAP_KEY_SEED", "test-key-seed");
+            jail.set_env("LLDAP_JWT_SECRET", "test-jwt-secret");
+            jail.create_file("lldap_config.toml", "")?;
+            jail.set_env(
+                "LLDAP_TRUSTED_HEADER_OPTIONS__TRUSTED_PROXIES",
+                r#"["127.0.0.1/32", "::1/128"]"#,
+            );
+            assert_eq!(
+                init(default_run_opts())
+                    .unwrap()
+                    .trusted_header_options
+                    .trusted_proxies,
+                vec![
+                    "127.0.0.1/32".parse::<IpNet>().unwrap(),
+                    "::1/128".parse::<IpNet>().unwrap()
+                ]
+            );
+            jail.set_env(
+                "LLDAP_TRUSTED_HEADER_OPTIONS__TRUSTED_PROXIES",
+                "127.0.0.1/32,::1/128",
+            );
+            assert!(init(default_run_opts()).is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn trusted_header_logout_url_is_validated() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            jail.set_env("LLDAP_KEY_SEED", "test-key-seed");
+            jail.set_env("LLDAP_JWT_SECRET", "test-jwt-secret");
+            jail.create_file("lldap_config.toml", "")?;
+
+            for unsafe_url in [
+                "javascript:alert(1)",
+                "data:text/html,<script>alert(1)</script>",
+                "//evil.example/logout",
+                "  ",
+            ] {
+                jail.set_env("LLDAP_TRUSTED_HEADER_OPTIONS__LOGOUT_URL", unsafe_url);
+                assert!(init(default_run_opts()).is_err(), "{unsafe_url}");
+            }
+
+            for safe_url in [
+                "https://example.com/logout",
+                "http://proxy/logout",
+                "/logout",
+            ] {
+                jail.set_env("LLDAP_TRUSTED_HEADER_OPTIONS__LOGOUT_URL", safe_url);
+                assert_eq!(
+                    init(default_run_opts())
+                        .unwrap()
+                        .trusted_header_options
+                        .logout_url
+                        .as_deref(),
+                    Some(safe_url)
+                );
+            }
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn trusted_proxies_cli_validates_cidrs() {
+        Jail::expect_with(|jail| {
+            jail.clear_env();
+            let parse = |value| {
+                RunOpts::try_parse_from(["lldap", "--trusted-header-trusted-proxies", value])
+            };
+            assert_eq!(
+                parse("127.0.0.1/32, ::1/128")
+                    .unwrap()
+                    .trusted_header_opts
+                    .trusted_header_trusted_proxies,
+                Some(vec![
+                    "127.0.0.1/32".parse::<IpNet>().unwrap(),
+                    "::1/128".parse::<IpNet>().unwrap()
+                ])
+            );
+            assert!(parse("not-a-cidr").is_err());
             Ok(())
         });
     }
