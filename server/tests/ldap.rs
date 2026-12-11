@@ -4,6 +4,7 @@ use crate::common::{
     env,
     fixture::{LLDAPFixture, User, new_id},
 };
+use ldap3::controls::{ControlType, PagedResults};
 use ldap3::{LdapConn, Mod, Scope, SearchEntry, SearchResult};
 use serial_test::file_serial;
 mod common;
@@ -100,6 +101,51 @@ fn admin_search() {
             .contains(format!("cn={admin_group_name},ou=groups,{base_dn}").as_str())
     );
     ldap.unbind().expect("failed to unbind ldap connection");
+}
+
+#[test]
+#[file_serial]
+fn paged_results_control_is_returned_only_when_requested() {
+    let _fixture = LLDAPFixture::new();
+    let mut ldap = LdapConn::new(&env::ldap_url()).unwrap();
+    let admin_name = env::admin_dn();
+    let base_dn = env::base_dn();
+    ldap.simple_bind(
+        &format!("uid={admin_name},ou=people,{base_dn}"),
+        &env::admin_password(),
+    )
+    .unwrap()
+    .success()
+    .unwrap();
+
+    for request_paging in [false, true] {
+        if request_paging {
+            ldap.with_controls(PagedResults {
+                size: 100,
+                cookie: vec![],
+            });
+        }
+        let (entries, result) = ldap
+            .search(
+                &base_dn,
+                Scope::Subtree,
+                &format!("(&(objectClass=person)(uid={admin_name}))"),
+                vec!["uid"],
+            )
+            .unwrap()
+            .success()
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            result
+                .ctrls
+                .iter()
+                .any(|control| matches!(control.0, Some(ControlType::PagedResults))),
+            request_paging,
+            "unexpected paged-results response control presence",
+        );
+    }
+    ldap.unbind().unwrap();
 }
 
 #[test]

@@ -27,6 +27,10 @@ where
 {
     use futures_util::SinkExt;
     let msg = msg.context("while receiving LDAP op")?;
+    let paged_results_requested = msg
+        .ctrl
+        .iter()
+        .any(|control| matches!(control, LdapControl::SimplePagedResults { .. }));
     for control in msg.ctrl.iter() {
         if let LdapControl::Unknown { oid, .. } = control {
             info!("Received unknown control: {}, ignoring", oid);
@@ -42,14 +46,15 @@ where
             let results: i64 = result.len().try_into().unwrap();
             for response in result.into_iter() {
                 debug!(?response);
-                let controls = if matches!(response, LdapOp::SearchResultDone(_)) {
-                    vec![LdapControl::SimplePagedResults {
-                        size: results - 1, // Avoid counting SearchResultDone as a result
-                        cookie: vec![],
-                    }]
-                } else {
-                    vec![]
-                };
+                let controls =
+                    if paged_results_requested && matches!(response, LdapOp::SearchResultDone(_)) {
+                        vec![LdapControl::SimplePagedResults {
+                            size: results - 1, // Avoid counting SearchResultDone as a result
+                            cookie: vec![],
+                        }]
+                    } else {
+                        vec![]
+                    };
                 resp.send(LdapMsg {
                     msgid: msg.msgid,
                     op: response,
