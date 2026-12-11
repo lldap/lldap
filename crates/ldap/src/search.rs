@@ -313,6 +313,29 @@ pub(crate) fn is_subschema_entry_request(request: &LdapSearchRequest) -> bool {
     request.base == "cn=Subschema" && request.scope == LdapSearchScope::Base
 }
 
+/// Whether the filter matches the entry of the people or groups OU, `ou` being its name.
+fn ou_entry_matches(filter: &LdapFilter, ou: &str) -> bool {
+    let is_ou = |attribute: &str| {
+        attribute.eq_ignore_ascii_case("ou")
+            || attribute.eq_ignore_ascii_case("organizationalUnitName")
+    };
+    match filter {
+        LdapFilter::And(filters) => filters.iter().all(|f| ou_entry_matches(f, ou)),
+        LdapFilter::Or(filters) => filters.iter().any(|f| ou_entry_matches(f, ou)),
+        LdapFilter::Not(filter) => !ou_entry_matches(filter, ou),
+        LdapFilter::Present(attribute) => {
+            attribute.eq_ignore_ascii_case("objectClass") || is_ou(attribute)
+        }
+        LdapFilter::Equality(attribute, value) if attribute.eq_ignore_ascii_case("objectClass") => {
+            value.eq_ignore_ascii_case("top") || value.eq_ignore_ascii_case("organizationalUnit")
+        }
+        LdapFilter::Equality(attribute, value) => {
+            is_ou(attribute) && value.eq_ignore_ascii_case(ou)
+        }
+        _ => false,
+    }
+}
+
 async fn do_search_internal(
     ldap_info: &LdapInfo,
     backend_handler: &impl UserAndGroupListerBackendHandler,
@@ -384,13 +407,18 @@ async fn do_search_internal(
             InternalSearchResults::UsersAndGroups(Vec::new(), get_group_list(&filter).await?)
         }
         SearchScope::UserOuOnly | SearchScope::GroupOuOnly => {
-            InternalSearchResults::Raw(vec![LdapOp::SearchResultEntry(LdapSearchResultEntry {
-                dn: request.base.clone(),
-                attributes: vec![LdapPartialAttribute {
-                    atype: "objectClass".to_owned(),
-                    vals: vec![b"top".to_vec(), b"organizationalUnit".to_vec()],
-                }],
-            })])
+            if ou_entry_matches(&request.filter, &dn_parts[0].1) {
+                InternalSearchResults::Raw(vec![LdapOp::SearchResultEntry(LdapSearchResultEntry {
+                    dn: request.base.clone(),
+                    attributes: vec![LdapPartialAttribute {
+                        atype: "objectClass".to_owned(),
+                        vals: vec![b"top".to_vec(), b"organizationalUnit".to_vec()],
+                    }],
+                })])
+            } else {
+                // The OU exists, so a filter it doesn't match gives no entry, not noSuchObject.
+                InternalSearchResults::Raw(vec![make_search_success()])
+            }
         }
         SearchScope::Unknown => {
             warn!(
@@ -1464,6 +1492,45 @@ mod tests {
                 make_search_success()
             ])
         );
+    }
+
+    #[tokio::test]
+    async fn test_ou_search_filter() {
+        let ldap_handler = setup_bound_readonly_handler(MockTestBackendHandler::new()).await;
+        for ou in ["people", "groups"] {
+            let base = format!("ou={ou},dc=example,dc=com");
+            let search = |filter| LdapSearchRequest {
+                scope: LdapSearchScope::Base,
+                ..make_search_request(&base, filter, Vec::<String>::new())
+            };
+            let entry = LdapOp::SearchResultEntry(LdapSearchResultEntry {
+                dn: base.clone(),
+                attributes: vec![LdapPartialAttribute {
+                    atype: "objectClass".to_owned(),
+                    vals: vec![b"top".to_vec(), b"organizationalUnit".to_vec()],
+                }],
+            });
+            for filter in [
+                LdapFilter::Present("objectclass".to_owned()),
+                LdapFilter::Equality("objectClass".to_owned(), "organizationalUnit".to_owned()),
+                LdapFilter::Equality("OU".to_owned(), ou.to_owned()),
+            ] {
+                assert_eq!(
+                    ldap_handler.do_search_or_dse(&search(filter)).await,
+                    Ok(vec![entry.clone(), make_search_success()])
+                );
+            }
+            for filter in [
+                LdapFilter::Equality("ou".to_owned(), "pd-nothing".to_owned()),
+                LdapFilter::Equality("objectClass".to_owned(), "person".to_owned()),
+                LdapFilter::Not(Box::new(LdapFilter::Present("objectClass".to_owned()))),
+            ] {
+                assert_eq!(
+                    ldap_handler.do_search_or_dse(&search(filter)).await,
+                    Ok(vec![make_search_success()])
+                );
+            }
+        }
     }
 
     #[tokio::test]
