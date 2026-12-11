@@ -4,6 +4,7 @@ pub mod app;
 pub mod avatar;
 pub mod banner;
 pub mod change_password;
+pub mod confirmation_modal;
 pub mod create_group;
 pub mod create_group_attribute;
 pub mod create_user;
