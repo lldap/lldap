@@ -1,6 +1,6 @@
-use crate::infra::{
-    common_component::{CommonComponent, CommonComponentParts},
-    modal::Modal,
+use crate::{
+    components::confirmation_modal::ConfirmationModal,
+    infra::common_component::{CommonComponent, CommonComponentParts},
 };
 use anyhow::{Error, Result};
 use graphql_client::GraphQLQuery;
@@ -17,8 +17,6 @@ pub struct DeleteUserAttributeQuery;
 
 pub struct DeleteUserAttribute {
     common: CommonComponentParts<Self>,
-    node_ref: NodeRef,
-    modal: Option<Modal>,
 }
 
 #[derive(yew::Properties, Clone, PartialEq, Debug)]
@@ -29,9 +27,7 @@ pub struct DeleteUserAttributeProps {
 }
 
 pub enum Msg {
-    ClickedDeleteUserAttribute,
     ConfirmDeleteUserAttribute,
-    DismissModal,
     DeleteUserAttributeResponse(Result<delete_user_attribute_query::ResponseData>),
 }
 
@@ -42,11 +38,7 @@ impl CommonComponent<DeleteUserAttribute> for DeleteUserAttribute {
         msg: <Self as Component>::Message,
     ) -> Result<bool> {
         match msg {
-            Msg::ClickedDeleteUserAttribute => {
-                self.modal.as_ref().expect("modal not initialized").show();
-            }
             Msg::ConfirmDeleteUserAttribute => {
-                self.update(ctx, Msg::DismissModal);
                 self.common.call_graphql::<DeleteUserAttributeQuery, _>(
                     ctx,
                     delete_user_attribute_query::Variables {
@@ -55,9 +47,6 @@ impl CommonComponent<DeleteUserAttribute> for DeleteUserAttribute {
                     Msg::DeleteUserAttributeResponse,
                     "Error trying to delete user attribute",
                 );
-            }
-            Msg::DismissModal => {
-                self.modal.as_ref().expect("modal not initialized").hide();
             }
             Msg::DeleteUserAttributeResponse(response) => {
                 response?;
@@ -81,18 +70,6 @@ impl Component for DeleteUserAttribute {
     fn create(_: &Context<Self>) -> Self {
         Self {
             common: CommonComponentParts::<Self>::create(),
-            node_ref: NodeRef::default(),
-            modal: None,
-        }
-    }
-
-    fn rendered(&mut self, _: &Context<Self>, first_render: bool) {
-        if first_render {
-            self.modal = Some(Modal::new(
-                self.node_ref
-                    .cast::<web_sys::Element>()
-                    .expect("Modal node is not an element"),
-            ));
         }
     }
 
@@ -108,65 +85,18 @@ impl Component for DeleteUserAttribute {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = &ctx.link();
         html! {
-          <>
-          <button
-            class="btn btn-danger"
-            disabled={self.common.is_task_running()}
-            onclick={link.callback(|_| Msg::ClickedDeleteUserAttribute)}>
-            <i class="bi-x-circle-fill" aria-label="Delete attribute" />
-          </button>
-          {self.show_modal(ctx)}
-          </>
-        }
-    }
-}
-
-impl DeleteUserAttribute {
-    fn show_modal(&self, ctx: &Context<Self>) -> Html {
-        let link = &ctx.link();
-        html! {
-          <div
-            class="modal fade"
+          <ConfirmationModal
             id={"deleteUserAttributeModal".to_string() + &ctx.props().attribute_name}
-            tabindex="-1"
-            aria-labelledby="deleteUserAttributeModalLabel"
-            aria-hidden="true"
-            ref={self.node_ref.clone()}>
-            <div class="modal-dialog">
-              <div class="modal-content">
-                <div class="modal-header">
-                  <h5 class="modal-title" id="deleteUserAttributeModalLabel">{"Delete user attribute?"}</h5>
-                  <button
-                    type="button"
-                    class="btn-close"
-                    aria-label="Close"
-                    onclick={link.callback(|_| Msg::DismissModal)} />
-                </div>
-                <div class="modal-body">
-                <span>
-                  {"Are you sure you want to delete user attribute "}
-                  <b>{&ctx.props().attribute_name}</b>{"?"}
-                </span>
-                </div>
-                <div class="modal-footer">
-                  <button
-                    type="button"
-                    class="btn btn-secondary"
-                    onclick={link.callback(|_| Msg::DismissModal)}>
-                      <i class="bi-x-circle me-2"></i>
-                      {"Cancel"}
-                  </button>
-                  <button
-                    type="button"
-                    onclick={link.callback(|_| Msg::ConfirmDeleteUserAttribute)}
-                    class="btn btn-danger">
-                    <i class="bi-check-circle me-2"></i>
-                    {"Yes, I'm sure"}
-                 </button>
-                </div>
-              </div>
-            </div>
-          </div>
+            label_id="deleteUserAttributeModalLabel"
+            title="Delete user attribute?"
+            button_label="Delete attribute"
+            disabled={self.common.is_task_running()}
+            on_confirm={link.callback(|_| Msg::ConfirmDeleteUserAttribute)}>
+            <span>
+              {"Are you sure you want to delete user attribute "}
+              <b>{&ctx.props().attribute_name}</b>{"?"}
+            </span>
+          </ConfirmationModal>
         }
     }
 }
