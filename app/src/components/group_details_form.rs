@@ -117,7 +117,7 @@ impl Component for GroupDetailsForm {
             <form
               class="form"
               ref={self.form_ref.clone()}>
-              <StaticValue label="Group ID" id="groupId">
+              <StaticValue id="group_id">
                 <i>{&self.group.id}</i>
               </StaticValue>
               {
@@ -198,7 +198,7 @@ fn get_custom_attribute_static(
         .map(|attribute| attribute.value.clone())
         .unwrap_or_default();
     html! {
-        <StaticValue label={attribute_schema.name.clone()} id={attribute_schema.name.clone()}>
+        <StaticValue id={attribute_schema.name.clone()}>
             {values.into_iter().map(|x| html!{<div>{x}</div>}).collect::<Vec<_>>()}
         </StaticValue>
     }
