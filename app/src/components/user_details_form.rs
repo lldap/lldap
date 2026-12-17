@@ -113,7 +113,7 @@ impl Component for UserDetailsForm {
             <form
               class="form"
               ref={self.form_ref.clone()}>
-              <StaticValue label="User ID" id="userId">
+              <StaticValue id="user_id">
                 <i>{&self.user.id}</i>
               </StaticValue>
               {
@@ -204,7 +204,7 @@ fn get_custom_attribute_static(
         AttributeType::JpegPhoto => |_: String| "Unimplemented JPEG display".to_string(),
     };
     html! {
-        <StaticValue label={attribute_schema.name.clone()} id={attribute_schema.name.clone()}>
+        <StaticValue id={attribute_schema.name.clone()}>
             {values.into_iter().map(|x| html!{<div>{value_to_str(x)}</div>}).collect::<Vec<_>>()}
         </StaticValue>
     }

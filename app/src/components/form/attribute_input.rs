@@ -43,13 +43,13 @@ fn attribute_input(props: &AttributeInputProps) -> Html {
 }
 
 #[derive(Properties, PartialEq)]
-struct AttributeLabelProps {
+pub struct AttributeLabelProps {
     pub name: String,
     #[prop_or(false)]
     pub required: bool,
 }
 #[function_component(AttributeLabel)]
-fn attribute_label(props: &AttributeLabelProps) -> Html {
+pub fn attribute_label(props: &AttributeLabelProps) -> Html {
     let tooltip_ref = use_node_ref();
 
     use_effect_with_deps(
@@ -68,7 +68,7 @@ fn attribute_label(props: &AttributeLabelProps) -> Html {
         <label for={props.name.clone()}
             class="form-label col-4 col-form-label"
             >
-            {props.name[0..1].to_uppercase() + &props.name[1..].replace('_', " ")}
+            {(props.name[0..1].to_uppercase() + &props.name[1..]).replace('_', " ").replace(" id", " ID").replace("Uuid", "UUID")}
             {if props.required { html!{<span class="text-danger">{"*"}</span>} } else { html!{} }}
             {":"}
             <button

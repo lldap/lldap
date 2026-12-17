@@ -134,7 +134,7 @@ impl GroupDetails {
               <table class="table table-hover">
                 <thead>
                   <tr key="headerRow">
-                    <th>{"User Id"}</th>
+                    <th>{"User ID"}</th>
                     <th>{"Display name"}</th>
                     <th></th>
                   </tr>
