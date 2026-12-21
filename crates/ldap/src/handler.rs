@@ -374,6 +374,11 @@ impl<Backend: BackendHandler + LoginHandler + OpaqueHandler> LdapHandler<Backend
                 // No need to notify on unbind (per rfc4511)
                 return None;
             }
+            LdapOp::AbandonRequest(id) => {
+                debug!("Abandon request for message {id}");
+                // No response to an abandon (per rfc4511).
+                vec![]
+            }
             LdapOp::ModifyRequest(request) => self.do_modify_request(&request).await,
             LdapOp::ExtendedRequest(request) => self.do_extended_request(&request).await,
             LdapOp::AddRequest(request) => self
@@ -503,6 +508,27 @@ pub mod tests {
                 LdapResultCode::Success,
                 "".to_string(),
             )])
+        );
+    }
+
+    #[tokio::test]
+    async fn test_abandon_has_no_response() {
+        let mock = MockTestBackendHandler::new();
+        let mut ldap_handler = setup_bound_admin_handler(mock).await;
+        // No response, but the connection stays open.
+        for id in [0, 3] {
+            assert_eq!(
+                ldap_handler
+                    .handle_ldap_message(LdapOp::AbandonRequest(id))
+                    .await,
+                Some(vec![])
+            );
+        }
+        assert!(
+            ldap_handler
+                .handle_ldap_message(LdapOp::ExtendedRequest(LdapWhoamiRequest {}.into()))
+                .await
+                .is_some()
         );
     }
 
