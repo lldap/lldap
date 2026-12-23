@@ -1,3 +1,4 @@
+use crate::i18n::{attribute_label, t};
 use crate::{
     components::{
         form::{
@@ -41,7 +42,7 @@ pub struct UserDetailsForm {
 pub enum Msg {
     /// A form field changed.
     Update,
-    /// The "Submit" button was clicked.
+    /// The t().submit button was clicked.
     SubmitClicked,
     /// We got the response from the server about our update message.
     UserUpdated(Result<update_user::ResponseData>),
@@ -113,7 +114,7 @@ impl Component for UserDetailsForm {
             <form
               class="form"
               ref={self.form_ref.clone()}>
-              <StaticValue label="User ID" id="userId">
+              <StaticValue label={t().user_id} id="userId">
                 <i>{&self.user.id}</i>
               </StaticValue>
               {
@@ -135,7 +136,7 @@ impl Component for UserDetailsForm {
                       .collect::<Vec<_>>()
               }
               <Submit
-                text="Save changes"
+                text={t().save_changes}
                 disabled={self.common.is_task_running()}
                 onclick={link.callback(|e: MouseEvent| {e.prevent_default(); Msg::SubmitClicked})} />
             </form>
@@ -149,7 +150,7 @@ impl Component for UserDetailsForm {
               } else { html! {} }
             }
             <div hidden={!self.just_updated}>
-              <div class="alert alert-success mt-4">{"User successfully updated!"}</div>
+              <div class="alert alert-success mt-4">{t().user_updated}</div>
             </div>
           </div>
         }
@@ -199,12 +200,12 @@ fn get_custom_attribute_static(
             console!(format!("Parsing date: {}", &v));
             chrono::DateTime::parse_from_rfc3339(&v)
                 .map(|dt| dt.naive_utc().to_string())
-                .unwrap_or_else(|_| "Invalid date".to_string())
+                .unwrap_or_else(|_| t().invalid_date.to_string())
         },
-        AttributeType::JpegPhoto => |_: String| "Unimplemented JPEG display".to_string(),
+        AttributeType::JpegPhoto => |_: String| t().jpeg_display_unimplemented.to_string(),
     };
     html! {
-        <StaticValue label={attribute_schema.name.clone()} id={attribute_schema.name.clone()}>
+        <StaticValue label={attribute_label(&attribute_schema.name)} id={attribute_schema.name.clone()}>
             {values.into_iter().map(|x| html!{<div>{value_to_str(x)}</div>}).collect::<Vec<_>>()}
         </StaticValue>
     }
@@ -218,7 +219,7 @@ impl UserDetailsForm {
         //     contents: None,
         // }) = &self.avatar
         // {
-        //     bail!("Image file hasn't finished loading, try again");
+        //     bail!(t().image_not_loaded);
         // }
         let mut all_values = read_all_form_attributes(
             ctx.props().user_attributes_schema.iter(),
@@ -275,12 +276,8 @@ impl UserDetailsForm {
             return Ok(false);
         }
         let req = update_user::Variables { user: user_input };
-        self.common.call_graphql::<UpdateUser, _>(
-            ctx,
-            req,
-            Msg::UserUpdated,
-            "Error trying to update user",
-        );
+        self.common
+            .call_graphql::<UpdateUser, _>(ctx, req, Msg::UserUpdated, t().err_update_user);
         Ok(false)
     }
 }

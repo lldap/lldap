@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::group_table::Group,
     infra::{
@@ -56,7 +57,7 @@ impl CommonComponent<DeleteGroup> for DeleteGroup {
                         group_id: ctx.props().group.id,
                     },
                     Msg::DeleteGroupResponse,
-                    "Error trying to delete group",
+                    t().err_delete_group,
                 );
             }
             Msg::DismissModal => {
@@ -114,7 +115,7 @@ impl Component for DeleteGroup {
             class="btn btn-danger"
             disabled={self.common.is_task_running()}
             onclick={link.callback(|_| Msg::ClickedDeleteGroup)}>
-            <i class="bi-x-circle-fill" aria-label="Delete group" />
+            <i class="bi-x-circle-fill" aria-label={t().delete_group} />
           </button>
           {self.show_modal(ctx)}
           </>
@@ -136,16 +137,16 @@ impl DeleteGroup {
             <div class="modal-dialog">
               <div class="modal-content">
                 <div class="modal-header">
-                  <h5 class="modal-title" id="deleteGroupModalLabel">{"Delete group?"}</h5>
+                  <h5 class="modal-title" id="deleteGroupModalLabel">{t().delete_group_question}</h5>
                   <button
                     type="button"
                     class="btn-close"
-                    aria-label="Close"
+                    aria-label={t().close}
                     onclick={link.callback(|_| Msg::DismissModal)} />
                 </div>
                 <div class="modal-body">
                 <span>
-                  {"Are you sure you want to delete group "}
+                  {t().confirm_delete_group}
                   <b>{&ctx.props().group.display_name}</b>{"?"}
                 </span>
                 </div>
@@ -155,14 +156,14 @@ impl DeleteGroup {
                     class="btn btn-secondary"
                     onclick={link.callback(|_| Msg::DismissModal)}>
                       <i class="bi-x-circle me-2"></i>
-                      {"Cancel"}
+                      {t().cancel}
                   </button>
                   <button
                     type="button"
                     onclick={link.callback(|_| Msg::ConfirmDeleteGroup)}
                     class="btn btn-danger">
                     <i class="bi-check-circle me-2"></i>
-                    {"Yes, I'm sure"}
+                    {t().yes_im_sure}
                  </button>
                 </div>
               </div>

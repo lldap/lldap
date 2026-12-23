@@ -1,3 +1,4 @@
+use crate::i18n::{fill, t};
 use anyhow::{Result, anyhow, ensure};
 use validator::validate_email;
 use web_sys::{FormData, HtmlFormElement};
@@ -19,11 +20,11 @@ pub struct GraphQlAttributeSchema {
 fn validate_email_attributes(all_values: &[AttributeValue]) -> Result<()> {
     let maybe_email_values = all_values.iter().find(|a| a.name == "mail");
     let email_values = &maybe_email_values
-        .ok_or_else(|| anyhow!("Email is required"))?
+        .ok_or_else(|| anyhow!(t().email_required))?
         .values;
-    ensure!(!email_values.is_empty(), "Email is required");
-    ensure!(email_values.len() == 1, "Multiple emails are not supported");
-    ensure!(validate_email(&email_values[0]), "Email is not valid");
+    ensure!(!email_values.is_empty(), t().email_required);
+    ensure!(email_values.len() == 1, t().multiple_emails_unsupported);
+    ensure!(validate_email(&email_values[0]), t().invalid_email);
     Ok(())
 }
 
@@ -52,8 +53,8 @@ pub fn read_all_form_attributes(
                 .collect::<Vec<String>>();
             ensure!(
                 val.len() <= 1 || attr.is_list,
-                "Multiple values supplied for non-list attribute {}",
-                attr.name
+                "{}",
+                fill(t().multiple_values_non_list, &[attr.name.as_str()])
             );
             Ok(AttributeValue {
                 name: attr.name.clone(),

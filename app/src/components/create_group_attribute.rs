@@ -1,3 +1,4 @@
+use crate::i18n::{fill, t};
 use crate::{
     components::{
         form::{checkbox::CheckBox, field::Field, select::Select, submit::Submit},
@@ -58,15 +59,12 @@ impl CommonComponent<CreateGroupAttributeForm> for CreateGroupAttributeForm {
             Msg::Update => Ok(true),
             Msg::SubmitForm => {
                 if !self.form.validate() {
-                    bail!("Check the form for errors");
+                    bail!(t().check_form_errors);
                 }
                 let model = self.form.model();
                 validate_attribute_name(&model.attribute_name).or_else(|invalid_chars| {
                     let invalid = String::from_iter(invalid_chars);
-                    bail!(
-                        "Attribute name contains one or more invalid characters: {}",
-                        invalid
-                    );
+                    bail!(fill(t().attribute_invalid_characters, &[invalid.as_str()]));
                 })?;
                 let attribute_type =
                     AttributeType::try_from(model.attribute_type.as_str()).unwrap();
@@ -80,7 +78,7 @@ impl CommonComponent<CreateGroupAttributeForm> for CreateGroupAttributeForm {
                     ctx,
                     req,
                     Msg::CreateGroupAttributeResponse,
-                    "Error trying to create group attribute",
+                    t().err_create_group_attribute,
                 );
                 Ok(true)
             }
@@ -129,15 +127,15 @@ impl Component for CreateGroupAttributeForm {
         html! {
           <div class="row justify-content-center">
             <form class="form py-3" style="max-width: 636px">
-              <h5 class="fw-bold">{"Create a group attribute"}</h5>
+              <h5 class="fw-bold">{t().create_a_group_attribute}</h5>
               <Field<CreateGroupAttributeModel>
-                label="Name"
+                label={t().name}
                 required={true}
                 form={&self.form}
                 field_name="attribute_name"
                 oninput={link.callback(|_| Msg::Update)} />
               <Select<CreateGroupAttributeModel>
-                label="Type"
+                label={t().kind}
                 required={true}
                 form={&self.form}
                 field_name="attribute_type"
@@ -148,12 +146,12 @@ impl Component for CreateGroupAttributeForm {
                 <option value="DateTime">{"DateTime"}</option>
               </Select<CreateGroupAttributeModel>>
               <CheckBox<CreateGroupAttributeModel>
-                label="Multiple values"
+                label={t().multiple_values}
                 form={&self.form}
                 field_name="is_list"
                 ontoggle={link.callback(|_| Msg::Update)} />
               <CheckBox<CreateGroupAttributeModel>
-                label="Visible to users"
+                label={t().visible_to_users}
                 form={&self.form}
                 field_name="is_visible"
                 ontoggle={link.callback(|_| Msg::Update)} />

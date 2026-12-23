@@ -38,7 +38,7 @@ pub fn select<T: Model>(props: &Props<T>) -> Html {
                     {for props.children.iter()}
                 </yew_form::Select<T>>
                 <div class="invalid-feedback">
-                    {&props.form.field_message(&props.field_name)}
+                    {crate::i18n::validation_message(&props.form.field_message(&props.field_name))}
                 </div>
             </div>
         </div>

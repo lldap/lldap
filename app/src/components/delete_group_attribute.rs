@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::infra::{
     common_component::{CommonComponent, CommonComponentParts},
     modal::Modal,
@@ -53,7 +54,7 @@ impl CommonComponent<DeleteGroupAttribute> for DeleteGroupAttribute {
                         name: ctx.props().attribute_name.clone(),
                     },
                     Msg::DeleteGroupAttributeResponse,
-                    "Error trying to delete group attribute",
+                    t().err_delete_group_attribute,
                 );
             }
             Msg::DismissModal => {
@@ -113,7 +114,7 @@ impl Component for DeleteGroupAttribute {
             class="btn btn-danger"
             disabled={self.common.is_task_running()}
             onclick={link.callback(|_| Msg::ClickedDeleteGroupAttribute)}>
-            <i class="bi-x-circle-fill" aria-label="Delete attribute" />
+            <i class="bi-x-circle-fill" aria-label={t().delete_attribute} />
           </button>
           {self.show_modal(ctx)}
           </>
@@ -135,16 +136,16 @@ impl DeleteGroupAttribute {
             <div class="modal-dialog">
               <div class="modal-content">
                 <div class="modal-header">
-                  <h5 class="modal-title" id="deleteGroupAttributeModalLabel">{"Delete group attribute?"}</h5>
+                  <h5 class="modal-title" id="deleteGroupAttributeModalLabel">{t().delete_group_attribute_question}</h5>
                   <button
                     type="button"
                     class="btn-close"
-                    aria-label="Close"
+                    aria-label={t().close}
                     onclick={link.callback(|_| Msg::DismissModal)} />
                 </div>
                 <div class="modal-body">
                 <span>
-                  {"Are you sure you want to delete group attribute "}
+                  {t().confirm_delete_group_attribute}
                   <b>{&ctx.props().attribute_name}</b>{"?"}
                 </span>
                 </div>
@@ -154,14 +155,14 @@ impl DeleteGroupAttribute {
                     class="btn btn-secondary"
                     onclick={link.callback(|_| Msg::DismissModal)}>
                       <i class="bi-x-circle me-2"></i>
-                      {"Cancel"}
+                      {t().cancel}
                   </button>
                   <button
                     type="button"
                     onclick={link.callback(|_| Msg::ConfirmDeleteGroupAttribute)}
                     class="btn btn-danger">
                     <i class="bi-check-circle me-2"></i>
-                    {"Yes, I'm sure"}
+                    {t().yes_im_sure}
                  </button>
                 </div>
               </div>

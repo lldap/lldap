@@ -1,3 +1,4 @@
+use crate::i18n::{fill, t};
 use crate::{
     components::{
         add_group_member::{self, AddGroupMemberComponent},
@@ -74,7 +75,7 @@ impl GroupDetails {
                 id: ctx.props().group_id,
             },
             Msg::GroupDetailsResponse,
-            "Error trying to fetch group details",
+            t().err_fetch_group_details,
         );
     }
 
@@ -82,7 +83,7 @@ impl GroupDetails {
         if let Some(e) = error {
             html! {
               <div class="alert alert-danger">
-                <span>{"Error: "}{e.to_string()}</span>
+                <span>{t().error_prefix}{e.to_string()}</span>
               </div>
             }
         } else {
@@ -129,13 +130,13 @@ impl GroupDetails {
         };
         html! {
           <>
-            <h5 class="fw-bold">{"Members"}</h5>
+            <h5 class="fw-bold">{t().members}</h5>
             <div class="table-responsive">
               <table class="table table-hover">
                 <thead>
                   <tr key="headerRow">
-                    <th>{"User Id"}</th>
-                    <th>{"Display name"}</th>
+                    <th>{t().user_id}</th>
+                    <th>{t().display_name}</th>
                     <th></th>
                   </tr>
                 </thead>
@@ -143,7 +144,7 @@ impl GroupDetails {
                   {if g.users.is_empty() {
                     html! {
                       <tr key="EmptyRow">
-                        <td>{"There are no users in this group."}</td>
+                        <td>{t().no_users_in_group}</td>
                         <td/>
                       </tr>
                     }
@@ -191,7 +192,7 @@ impl CommonComponent<GroupDetails> for GroupDetails {
                 }
                 Err(e) => {
                     self.group_and_schema = None;
-                    bail!("Error getting user details: {}", e);
+                    bail!(fill(t().err_getting_user_details, &[&e.to_string()]));
                 }
             },
             Msg::OnError(e) => return Err(e),
@@ -238,8 +239,8 @@ impl Component for GroupDetails {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         match (&self.group_and_schema, &self.common.error) {
-            (None, None) => html! {{"Loading..."}},
-            (None, Some(e)) => html! {<div>{"Error: "}{e.to_string()}</div>},
+            (None, None) => html! {{t().loading}},
+            (None, Some(e)) => html! {<div>{t().error_prefix}{e.to_string()}</div>},
             (Some((group, schema)), error) => {
                 html! {
                     <div>

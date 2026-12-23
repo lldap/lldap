@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::infra::{
     api::HostService,
     common_component::{CommonComponent, CommonComponentParts},
@@ -65,7 +66,7 @@ impl Component for LogoutButton {
             <button
               class="dropdown-item"
               onclick={link.callback(|_| Msg::LogoutRequested)}>
-              {"Logout"}
+              {t().logout}
             </button>
         }
     }

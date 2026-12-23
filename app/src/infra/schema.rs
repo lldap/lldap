@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
 use strum::EnumString;
@@ -17,7 +18,7 @@ pub(crate) enum AttributeType {
 
 pub fn validate_attribute_type(attribute_type: &str) -> Result<(), ValidationError> {
     AttributeType::try_from(attribute_type)
-        .map_err(|_| ValidationError::new("Invalid attribute type"))?;
+        .map_err(|_| ValidationError::new(t().invalid_attribute_type))?;
     Ok(())
 }
 

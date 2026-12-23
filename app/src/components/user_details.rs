@@ -1,3 +1,4 @@
+use crate::i18n::{fill, t};
 use crate::{
     components::{
         add_user_to_group::AddUserToGroupComponent,
@@ -79,7 +80,7 @@ impl CommonComponent<UserDetails> for UserDetails {
                 }
                 Err(e) => {
                     self.user_and_schema = None;
-                    bail!("Error getting user details: {}", e);
+                    bail!(fill(t().err_getting_user_details, &[&e.to_string()]));
                 }
             },
             Msg::OnError(e) => return Err(e),
@@ -106,7 +107,7 @@ impl UserDetails {
                 id: ctx.props().username.clone(),
             },
             Msg::UserDetailsResponse,
-            "Error trying to fetch user details",
+            t().err_fetch_user_details,
         );
     }
 
@@ -114,7 +115,7 @@ impl UserDetails {
         if let Some(e) = error {
             html! {
               <div class="alert alert-danger">
-                <span>{"Error: "}{e.to_string()}</span>
+                <span>{t().error_prefix}{e.to_string()}</span>
               </div>
             }
         } else {
@@ -151,12 +152,12 @@ impl UserDetails {
         };
         html! {
           <>
-            <h5 class="row m-3 fw-bold">{"Group memberships"}</h5>
+            <h5 class="row m-3 fw-bold">{t().group_memberships}</h5>
             <div class="table-responsive">
               <table class="table table-hover">
                 <thead>
                   <tr key="headerRow">
-                    <th>{"Group"}</th>
+                    <th>{t().group}</th>
                     { if ctx.props().is_admin { html!{ <th></th> }} else { html!{} }}
                   </tr>
                 </thead>
@@ -164,7 +165,7 @@ impl UserDetails {
                   {if u.groups.is_empty() {
                     html! {
                       <tr key="EmptyRow">
-                        <td>{"This user is not a member of any groups."}</td>
+                        <td>{t().no_groups_for_user}</td>
                       </tr>
                     }
                   } else {
@@ -221,11 +222,11 @@ impl Component for UserDetails {
                         to={AppRoute::ChangePassword{user_id: u.id.clone()}}
                         classes="btn btn-secondary">
                         <i class="bi-key me-2"></i>
-                        {"Modify password"}
+                        {t().modify_password}
                       </Link>
                     </div>
                     <div>
-                      <h5 class="row m-3 fw-bold">{"User details"}</h5>
+                      <h5 class="row m-3 fw-bold">{t().user_details}</h5>
                     </div>
                     <UserDetailsForm
                       user={u.clone()}
@@ -239,8 +240,8 @@ impl Component for UserDetails {
                   </>
                 }
             }
-            (None, None) => html! {{"Loading..."}},
-            (None, Some(e)) => html! {<div>{"Error: "}{e.to_string()}</div>},
+            (None, None) => html! {{t().loading}},
+            (None, Some(e)) => html! {<div>{t().error_prefix}{e.to_string()}</div>},
         }
     }
 }

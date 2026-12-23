@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::infra::attributes::AttributeDescription;
 use lldap_validation::attributes::{ALLOWED_CHARACTERS_DESCRIPTION, validate_attribute_name};
 use yew::{Html, html};
@@ -10,7 +11,7 @@ fn render_attribute_aliases(attribute_description: &AttributeDescription) -> Htm
           <>
             <br/>
             <small class="text-muted">
-              {"Aliases: "}
+              {t().aliases}
               {attribute_description.aliases.join(", ")}
             </small>
           </>
@@ -28,9 +29,9 @@ fn render_attribute_validation_warnings(attribute_name: &str) -> Html {
               <>
                 <br/>
                 <small class="text-warning">
-                  {"Warning: This attribute uses one or more invalid characters "}
+                  {t().invalid_characters_warning}
                   {"("}{ALLOWED_CHARACTERS_DESCRIPTION}{"). "}
-                  {"Some clients may not support it."}
+                  {t().some_clients_unsupported}
                 </small>
               </>
             }

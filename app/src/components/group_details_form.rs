@@ -1,3 +1,4 @@
+use crate::i18n::{attribute_label, t};
 use crate::{
     components::{
         form::{
@@ -40,7 +41,7 @@ pub struct GroupDetailsForm {
 pub enum Msg {
     /// A form field changed.
     Update,
-    /// The "Submit" button was clicked.
+    /// The t().submit button was clicked.
     SubmitClicked,
     /// We got the response from the server about our update message.
     GroupUpdated(Result<update_group::ResponseData>),
@@ -117,7 +118,7 @@ impl Component for GroupDetailsForm {
             <form
               class="form"
               ref={self.form_ref.clone()}>
-              <StaticValue label="Group ID" id="groupId">
+              <StaticValue label={t().group_id} id="groupId">
                 <i>{&self.group.id}</i>
               </StaticValue>
               {
@@ -139,7 +140,7 @@ impl Component for GroupDetailsForm {
                       .collect::<Vec<_>>()
               }
               <Submit
-                text="Save changes"
+                text={t().save_changes}
                 disabled={self.common.is_task_running()}
                 onclick={link.callback(|e: MouseEvent| {e.prevent_default(); Msg::SubmitClicked})} />
             </form>
@@ -153,7 +154,7 @@ impl Component for GroupDetailsForm {
               } else { html! {} }
             }
             <div hidden={!self.just_updated}>
-              <div class="alert alert-success mt-4">{"Group successfully updated!"}</div>
+              <div class="alert alert-success mt-4">{t().group_updated}</div>
             </div>
           </div>
         }
@@ -198,7 +199,7 @@ fn get_custom_attribute_static(
         .map(|attribute| attribute.value.clone())
         .unwrap_or_default();
     html! {
-        <StaticValue label={attribute_schema.name.clone()} id={attribute_schema.name.clone()}>
+        <StaticValue label={attribute_label(&attribute_schema.name)} id={attribute_schema.name.clone()}>
             {values.into_iter().map(|x| html!{<div>{x}</div>}).collect::<Vec<_>>()}
         </StaticValue>
     }
@@ -264,7 +265,7 @@ impl GroupDetailsForm {
             ctx,
             req,
             Msg::GroupUpdated,
-            "Error trying to update group",
+            t().err_update_group,
         );
         Ok(false)
     }

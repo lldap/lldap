@@ -1,3 +1,4 @@
+use crate::i18n::{fill, t};
 use crate::{
     components::{
         banner::Banner,
@@ -211,7 +212,7 @@ impl App {
                     html! {
                       <Link classes="btn btn-primary" key={key} to={AppRoute::CreateUser}>
                         <i class="bi-person-plus me-2"></i>
-                        {"Create a user"}
+                        {t().create_a_user}
                       </Link>
                     }
                 };
@@ -237,7 +238,7 @@ impl App {
                     html! {
                       <Link classes="btn btn-primary" key={key} to={AppRoute::CreateGroup}>
                         <i class="bi-plus-circle me-2"></i>
-                        {"Create a group"}
+                        {t().create_a_group}
                       </Link>
                     }
                 };
@@ -292,7 +293,7 @@ impl App {
         html! {
           <footer class="text-center fixed-bottom text-muted bg-light py-2">
             <div>
-              <span>{format!("LLDAP version {}", env!("CARGO_PKG_VERSION"))}</span>
+              <span>{fill(t().lldap_version, &[env!("CARGO_PKG_VERSION")])}</span>
             </div>
             <div>
               <a href="https://github.com/lldap/lldap" class="me-4 text-reset">
@@ -306,7 +307,7 @@ impl App {
               </a>
             </div>
             <div>
-              <span>{"License "}<a href="https://github.com/lldap/lldap/blob/main/LICENSE" class="link-secondary">{"GNU GPL"}</a></span>
+              <span>{t().license}<a href="https://github.com/lldap/lldap/blob/main/LICENSE" class="link-secondary">{"GNU GPL"}</a></span>
             </div>
           </footer>
         }
