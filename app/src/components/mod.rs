@@ -18,6 +18,7 @@ pub mod group_details;
 pub mod group_details_form;
 pub mod group_schema_table;
 pub mod group_table;
+pub mod language_selector;
 pub mod login;
 pub mod logout;
 pub mod remove_user_from_group;
