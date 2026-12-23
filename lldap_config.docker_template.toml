@@ -5,6 +5,9 @@
 
 ## Tune the logging to be more verbose by setting this to be true.
 ## You can set it with the LLDAP_VERBOSE environment variable.
+## For finer control, set RUST_LOG in the server environment, without the LLDAP_ prefix.
+## A valid filter takes precedence over the log level selected by verbose.
+## Use RUST_LOG=warn to show warnings and errors, or RUST_LOG=error for errors only.
 # verbose=false
 
 ## The host address that the LDAP server will be bound to.
