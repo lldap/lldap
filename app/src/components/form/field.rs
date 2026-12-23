@@ -40,7 +40,7 @@ pub fn field<T: Model>(props: &Props<T>) -> Html {
             autocomplete={props.autocomplete.clone().unwrap_or(props.field_name.clone())}
             oninput={&props.oninput} />
             <div class="invalid-feedback">
-              {&props.form.field_message(&props.field_name)}
+              {crate::i18n::validation_message(&props.form.field_message(&props.field_name))}
             </div>
         </div>
       </div>

@@ -1,4 +1,5 @@
 use super::cookies::set_cookie;
+use crate::i18n::t;
 use anyhow::{Context, Result, anyhow};
 use gloo_net::http::{Method, RequestBuilder};
 use graphql_client::GraphQLQuery;
@@ -66,7 +67,7 @@ where
     CallbackResult: DeserializeOwned + 'static,
 {
     let data = call_server(url, request, error_message).await?;
-    serde_json::from_str(&data).context("Could not parse response")
+    serde_json::from_str(&data).context(t().could_not_parse_response)
 }
 
 async fn call_server_empty_response_with_error_message<Body: Serialize>(
@@ -78,12 +79,13 @@ async fn call_server_empty_response_with_error_message<Body: Serialize>(
 }
 
 fn set_cookies_from_jwt(response: login::ServerLoginResponse) -> Result<(String, bool)> {
-    let jwt_claims = get_claims_from_jwt(response.token.as_str()).context("Could not parse JWT")?;
+    let jwt_claims =
+        get_claims_from_jwt(response.token.as_str()).context(t().could_not_parse_jwt)?;
     let is_admin = jwt_claims.groups.contains("lldap_admin");
     set_cookie("user_id", &jwt_claims.user, &jwt_claims.exp)
         .map(|_| set_cookie("is_admin", &is_admin.to_string(), &jwt_claims.exp))
         .map(|_| (jwt_claims.user.clone(), is_admin))
-        .context("Error setting cookie")
+        .context(t().error_setting_cookie)
 }
 
 impl HostService {
@@ -123,7 +125,7 @@ impl HostService {
         call_server_json_with_error_message(
             &(base_url() + "/auth/opaque/login/start"),
             RequestType::Post(request),
-            "Could not start authentication: ",
+            t().could_not_start_authentication,
         )
         .await
     }
@@ -132,7 +134,7 @@ impl HostService {
         call_server_json_with_error_message::<login::ServerLoginResponse, _>(
             &(base_url() + "/auth/opaque/login/finish"),
             RequestType::Post(request),
-            "Could not finish authentication",
+            t().could_not_finish_authentication,
         )
         .await
         .and_then(set_cookies_from_jwt)
@@ -142,7 +144,7 @@ impl HostService {
         call_server_json_with_error_message::<Options, _>(
             &(base_url() + "/settings"),
             GET_REQUEST,
-            "Could not fetch settings: ",
+            t().could_not_fetch_settings,
         )
         .await
     }
@@ -153,7 +155,7 @@ impl HostService {
         call_server_json_with_error_message(
             &(base_url() + "/auth/opaque/register/start"),
             RequestType::Post(request),
-            "Could not start registration: ",
+            t().could_not_start_registration,
         )
         .await
     }
@@ -164,7 +166,7 @@ impl HostService {
         call_server_empty_response_with_error_message(
             &(base_url() + "/auth/opaque/register/finish"),
             RequestType::Post(request),
-            "Could not finish registration",
+            t().could_not_finish_registration,
         )
         .await
     }
@@ -173,7 +175,7 @@ impl HostService {
         call_server_json_with_error_message::<login::ServerLoginResponse, _>(
             &(base_url() + "/auth/refresh"),
             GET_REQUEST,
-            "Could not start authentication: ",
+            t().could_not_start_authentication,
         )
         .await
         .and_then(set_cookies_from_jwt)
@@ -184,7 +186,7 @@ impl HostService {
         call_server_empty_response_with_error_message(
             &(base_url() + "/auth/logout"),
             GET_REQUEST,
-            "Could not logout",
+            t().could_not_logout,
         )
         .await
     }
@@ -197,7 +199,7 @@ impl HostService {
                 url_escape::encode_query(&username)
             ),
             RequestType::Post(""),
-            "Could not initiate password reset",
+            t().could_not_initiate_password_reset,
         )
         .await
     }
@@ -208,7 +210,7 @@ impl HostService {
         call_server_json_with_error_message(
             &format!("{}/auth/reset/step2/{}", base_url(), token),
             GET_REQUEST,
-            "Could not validate token",
+            t().could_not_validate_token,
         )
         .await
     }

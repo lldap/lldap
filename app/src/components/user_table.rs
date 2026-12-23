@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::{
         delete_user::DeleteUser,
@@ -60,7 +61,7 @@ impl UserTable {
             ctx,
             list_users_query::Variables { filters: req },
             Msg::ListUsersResponse,
-            "Error trying to fetch users",
+            t().err_fetch_users,
         );
     }
 }
@@ -100,13 +101,13 @@ impl UserTable {
                   <table class="table table-hover">
                     <thead>
                       <tr>
-                        <th>{"User ID"}</th>
-                        <th>{"Email"}</th>
-                        <th>{"Display name"}</th>
-                        <th>{"First name"}</th>
-                        <th>{"Last name"}</th>
-                        <th>{"Creation date"}</th>
-                        <th>{"Delete"}</th>
+                        <th>{t().user_id}</th>
+                        <th>{t().email}</th>
+                        <th>{t().display_name}</th>
+                        <th>{t().first_name}</th>
+                        <th>{t().last_name}</th>
+                        <th>{t().creation_date}</th>
+                        <th>{t().delete}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -117,7 +118,7 @@ impl UserTable {
             }
         };
         match &self.users {
-            None => html! {{"Loading..."}},
+            None => html! {{t().loading}},
             Some(users) => make_table(users),
         }
     }
@@ -145,7 +146,7 @@ impl UserTable {
     fn view_errors(&self) -> Html {
         match &self.common.error {
             None => html! {},
-            Some(e) => html! {<div>{"Error: "}{e.to_string()}</div>},
+            Some(e) => html! {<div>{t().error_prefix}{e.to_string()}</div>},
         }
     }
 }

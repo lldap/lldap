@@ -1,8 +1,10 @@
 use crate::components::{
     avatar::Avatar,
+    language_selector::LanguageSelector,
     logout::LogoutButton,
     router::{AppRoute, Link},
 };
+use crate::i18n::t;
 use wasm_bindgen::prelude::wasm_bindgen;
 use yew::{Callback, Properties, function_component, html};
 
@@ -31,7 +33,7 @@ pub fn banner(props: &Props) -> Html {
                       classes="nav-link px-2 h6"
                       to={AppRoute::ListUsers}>
                       <i class="bi-people me-2"></i>
-                      {"Users"}
+                      {t().users}
                     </Link>
                   </li>
                   <li>
@@ -39,7 +41,7 @@ pub fn banner(props: &Props) -> Html {
                       classes="nav-link px-2 h6"
                       to={AppRoute::ListGroups}>
                       <i class="bi-collection me-2"></i>
-                      {"Groups"}
+                      {t().groups}
                     </Link>
                   </li>
                   <li>
@@ -47,7 +49,7 @@ pub fn banner(props: &Props) -> Html {
                       classes="nav-link px-2 h6"
                       to={AppRoute::ListUserSchema}>
                       <i class="bi-list-ul me-2"></i>
-                      {"User schema"}
+                      {t().user_schema}
                     </Link>
                   </li>
                   <li>
@@ -55,14 +57,17 @@ pub fn banner(props: &Props) -> Html {
                       classes="nav-link px-2 h6"
                       to={AppRoute::ListGroupSchema}>
                       <i class="bi-list-ul me-2"></i>
-                      {"Group schema"}
+                      {t().group_schema}
                     </Link>
                   </li>
                 </>
               } } else { html!{} } }
             </ul>
             <UserMenu username={props.username.clone()} on_logged_out={props.on_logged_out.clone()}/>
-            <DarkModeToggle />
+            <div class="d-flex align-items-center">
+              <LanguageSelector />
+              <DarkModeToggle />
+            </div>
           </div>
         </div>
       </header>
@@ -98,7 +103,7 @@ fn user_menu(props: &UserMenuProps) -> Html {
                 <Link
                   classes="dropdown-item"
                   to={AppRoute::UserDetails{ user_id: username.to_string() }}>
-                  {"View details"}
+                  {t().view_details}
                 </Link>
               </li>
               <li><hr class="dropdown-divider" /></li>
@@ -126,7 +131,7 @@ fn dark_mode_toggle() -> Html {
     html! {
       <div class="form-check form-switch">
         <input class="form-check-input" onclick={|_| toggleDarkMode(true)} type="checkbox" id="darkModeToggle" checked={inDarkMode()}/>
-        <label class="form-check-label" for="darkModeToggle">{"Dark mode"}</label>
+        <label class="form-check-label" for="darkModeToggle">{t().dark_mode}</label>
       </div>
     }
 }

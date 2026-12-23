@@ -1,3 +1,4 @@
+use crate::i18n::{fill, t};
 use crate::{
     components::{
         form::{checkbox::CheckBox, field::Field, select::Select, submit::Submit},
@@ -59,18 +60,15 @@ impl CommonComponent<CreateUserAttributeForm> for CreateUserAttributeForm {
             Msg::Update => Ok(true),
             Msg::SubmitForm => {
                 if !self.form.validate() {
-                    bail!("Check the form for errors");
+                    bail!(t().check_form_errors);
                 }
                 let model = self.form.model();
                 if model.is_editable && !model.is_visible {
-                    bail!("Editable attributes must also be visible");
+                    bail!(t().editable_must_be_visible);
                 }
                 validate_attribute_name(&model.attribute_name).or_else(|invalid_chars| {
                     let invalid = String::from_iter(invalid_chars);
-                    bail!(
-                        "Attribute name contains one or more invalid characters: {}",
-                        invalid
-                    );
+                    bail!(fill(t().attribute_invalid_characters, &[invalid.as_str()]));
                 })?;
                 let attribute_type =
                     AttributeType::try_from(model.attribute_type.as_str()).unwrap();
@@ -85,7 +83,7 @@ impl CommonComponent<CreateUserAttributeForm> for CreateUserAttributeForm {
                     ctx,
                     req,
                     Msg::CreateUserAttributeResponse,
-                    "Error trying to create user attribute",
+                    t().err_create_user_attribute,
                 );
                 Ok(true)
             }
@@ -131,15 +129,15 @@ impl Component for CreateUserAttributeForm {
         html! {
           <div class="row justify-content-center">
             <form class="form py-3" style="max-width: 636px">
-              <h5 class="fw-bold">{"Create a user attribute"}</h5>
+              <h5 class="fw-bold">{t().create_a_user_attribute}</h5>
               <Field<CreateUserAttributeModel>
-                label="Name"
+                label={t().name}
                 required={true}
                 form={&self.form}
                 field_name="attribute_name"
                 oninput={link.callback(|_| Msg::Update)} />
               <Select<CreateUserAttributeModel>
-                label="Type"
+                label={t().kind}
                 required={true}
                 form={&self.form}
                 field_name="attribute_type"
@@ -150,17 +148,17 @@ impl Component for CreateUserAttributeForm {
                 <option value="DateTime">{"DateTime"}</option>
               </Select<CreateUserAttributeModel>>
               <CheckBox<CreateUserAttributeModel>
-                label="Multiple values"
+                label={t().multiple_values}
                 form={&self.form}
                 field_name="is_list"
                 ontoggle={link.callback(|_| Msg::Update)} />
               <CheckBox<CreateUserAttributeModel>
-                label="Visible to users"
+                label={t().visible_to_users}
                 form={&self.form}
                 field_name="is_visible"
                 ontoggle={link.callback(|_| Msg::Update)} />
               <CheckBox<CreateUserAttributeModel>
-                label="Editable by users"
+                label={t().editable_by_users}
                 form={&self.form}
                 field_name="is_editable"
                 ontoggle={link.callback(|_| Msg::Update)} />

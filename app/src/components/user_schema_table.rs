@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::{
         delete_user_attribute::DeleteUserAttribute,
@@ -89,7 +90,7 @@ impl Component for UserSchemaTable {
             ctx,
             get_user_attributes_schema::Variables {},
             Msg::ListAttributesResponse,
-            "Error trying to fetch user schema",
+            t().err_fetch_user_schema,
         );
         table
     }
@@ -114,15 +115,15 @@ impl UserSchemaTable {
         let make_table = |attributes: &Vec<Attribute>| {
             html! {
                 <div class="table-responsive">
-                    <h3>{if hardcoded {"Hardcoded"} else {"User-defined"}}{" attributes"}</h3>
+                    <h3>{if hardcoded {t().hardcoded_attributes} else {t().user_defined_attributes}}</h3>
                     <table class="table table-hover">
                         <thead>
                             <tr>
-                                <th>{"Attribute name"}</th>
-                                <th>{"Type"}</th>
-                                <th>{"Editable"}</th>
-                                <th>{"Visible"}</th>
-                                {if hardcoded {html!{}} else {html!{<th>{"Delete"}</th>}}}
+                                <th>{t().attribute_name}</th>
+                                <th>{t().kind}</th>
+                                <th>{t().editable}</th>
+                                <th>{t().visible}</th>
+                                {if hardcoded {html!{}} else {html!{<th>{t().delete}</th>}}}
                             </tr>
                         </thead>
                         <tbody>
@@ -133,7 +134,7 @@ impl UserSchemaTable {
             }
         };
         match &self.attributes {
-            None => html! {{"Loading..."}},
+            None => html! {{t().loading}},
             Some(attributes) => {
                 let mut attributes = attributes.clone();
                 attributes.retain(|attribute| attribute.is_hardcoded == ctx.props().hardcoded);
@@ -179,7 +180,7 @@ impl UserSchemaTable {
     fn view_errors(&self) -> Html {
         match &self.common.error {
             None => html! {},
-            Some(e) => html! {<div>{"Error: "}{e.to_string()}</div>},
+            Some(e) => html! {<div>{t().error_prefix}{e.to_string()}</div>},
         }
     }
 }
@@ -192,7 +193,7 @@ pub fn list_user_schema() -> Html {
             <UserSchemaTable hardcoded={false} />
             <Link classes="btn btn-primary" to={AppRoute::CreateUserAttribute}>
                 <i class="bi-plus-circle me-2"></i>
-                {"Create an attribute"}
+                {t().create_an_attribute}
             </Link>
         </div>
     }

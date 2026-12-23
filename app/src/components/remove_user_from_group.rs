@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::infra::common_component::{CommonComponent, CommonComponentParts};
 use anyhow::{Error, Result};
 use graphql_client::GraphQLQuery;
@@ -62,7 +63,7 @@ impl RemoveUserFromGroupComponent {
                 group: ctx.props().group_id,
             },
             Msg::RemoveGroupResponse,
-            "Error trying to initiate removing the user from a group",
+            t().err_remove_user_from_group,
         );
     }
 }
@@ -93,7 +94,7 @@ impl Component for RemoveUserFromGroupComponent {
             class="btn btn-danger"
             disabled={self.common.is_task_running()}
             onclick={link.callback(|_| Msg::SubmitRemoveGroup)}>
-            <i class="bi-x-circle-fill" aria-label="Remove user from group" />
+            <i class="bi-x-circle-fill" aria-label={t().remove_user_from_group} />
           </button>
         }
     }

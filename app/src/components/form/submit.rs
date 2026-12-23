@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use web_sys::MouseEvent;
 use yew::{Callback, Children, Properties, function_component, html, virtual_dom::AttrValue};
 
@@ -8,7 +9,7 @@ pub struct Props {
     // Additional elements to insert after the button, in the same div
     #[prop_or_default]
     pub children: Children,
-    #[prop_or(AttrValue::from("Submit"))]
+    #[prop_or(AttrValue::from(t().submit))]
     pub text: AttrValue,
 }
 

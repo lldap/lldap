@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::{
         form::{field::Field, submit::Submit},
@@ -63,13 +64,13 @@ impl CommonComponent<ResetPasswordStep2Form> for ResetPasswordStep2Form {
             Msg::FormUpdate => Ok(true),
             Msg::Submit => {
                 if !self.form.validate() {
-                    bail!("Check the form for errors");
+                    bail!(t().check_form_errors);
                 }
                 let mut rng = rand::rngs::OsRng;
                 let new_password = self.form.model().password;
                 let registration_start_request =
                     opaque_registration::start_registration(new_password.as_bytes(), &mut rng)
-                        .context("Could not initiate password change")?;
+                        .context(t().could_not_initiate_password_change)?;
                 let req = registration::ClientRegistrationStartRequest {
                     username: self.username.as_ref().unwrap().into(),
                     registration_start_request: registration_start_request.message,
@@ -83,7 +84,7 @@ impl CommonComponent<ResetPasswordStep2Form> for ResetPasswordStep2Form {
                 Ok(true)
             }
             Msg::RegistrationStartResponse(res) => {
-                let res = res.context("Could not initiate password change")?;
+                let res = res.context(t().could_not_initiate_password_change)?;
                 let registration = self.opaque_data.take().expect("Missing registration data");
                 let mut rng = rand::rngs::OsRng;
                 let registration_finish = opaque_registration::finish_registration(
@@ -91,7 +92,7 @@ impl CommonComponent<ResetPasswordStep2Form> for ResetPasswordStep2Form {
                     res.registration_response,
                     &mut rng,
                 )
-                .context("Error during password change")?;
+                .context(t().error_during_password_change)?;
                 let req = registration::ClientRegistrationFinishRequest {
                     server_data: res.server_data,
                     registration_upload: registration_finish.message,
@@ -147,7 +148,7 @@ impl Component for ResetPasswordStep2Form {
         match (&self.username, &self.common.error) {
             (None, None) => {
                 return html! {
-                  {"Validating token"}
+                  {t().validating_token}
                 };
             }
             (None, Some(e)) => {
@@ -160,7 +161,7 @@ impl Component for ResetPasswordStep2Form {
                       classes="btn-link btn"
                       disabled={self.common.is_task_running()}
                       to={AppRoute::Login}>
-                      {"Back"}
+                      {t().back}
                     </Link>
                   </>
                 };
@@ -169,10 +170,10 @@ impl Component for ResetPasswordStep2Form {
         };
         html! {
           <>
-            <h2>{"Reset your password"}</h2>
+            <h2>{t().reset_your_password}</h2>
             <form class="form">
               <Field<FormModel>
-                label="New password"
+                label={t().new_password}
                 required=true
                 form={&self.form}
                 field_name="password"
@@ -180,7 +181,7 @@ impl Component for ResetPasswordStep2Form {
                 input_type="password"
                 oninput={link.callback(|_| Msg::FormUpdate)} />
               <Field<FormModel>
-                label="Confirm password"
+                label={t().confirm_password}
                 required=true
                 form={&self.form}
                 field_name="confirm_password"

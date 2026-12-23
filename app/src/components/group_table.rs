@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::{
         delete_group::DeleteGroup,
@@ -67,7 +68,7 @@ impl Component for GroupTable {
             ctx,
             get_group_list::Variables {},
             Msg::ListGroupsResponse,
-            "Error trying to fetch groups",
+            t().err_fetch_groups,
         );
         table
     }
@@ -94,9 +95,9 @@ impl GroupTable {
                   <table class="table table-hover">
                     <thead>
                       <tr>
-                        <th>{"Group name"}</th>
-                        <th>{"Creation date"}</th>
-                        <th>{"Delete"}</th>
+                        <th>{t().group_name}</th>
+                        <th>{t().creation_date}</th>
+                        <th>{t().delete}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -107,7 +108,7 @@ impl GroupTable {
             }
         };
         match &self.groups {
-            None => html! {{"Loading..."}},
+            None => html! {{t().loading}},
             Some(groups) => make_table(groups),
         }
     }
@@ -137,7 +138,7 @@ impl GroupTable {
     fn view_errors(&self) -> Html {
         match &self.common.error {
             None => html! {},
-            Some(e) => html! {<div>{"Error: "}{e.to_string()}</div>},
+            Some(e) => html! {<div>{t().error_prefix}{e.to_string()}</div>},
         }
     }
 }

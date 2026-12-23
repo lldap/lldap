@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::{
         form::submit::Submit,
@@ -61,13 +62,13 @@ impl CommonComponent<LoginForm> for LoginForm {
             Msg::Update => Ok(true),
             Msg::Submit => {
                 if !self.form.validate() {
-                    bail!("Check the form for errors");
+                    bail!(t().check_form_errors);
                 }
                 let FormModel { username, password } = self.form.model();
                 let mut rng = rand::rngs::OsRng;
                 let opaque::client::login::ClientLoginStartResult { state, message } =
                     opaque::client::login::start_login(&password, &mut rng)
-                        .context("Could not initialize login")?;
+                        .context(t().could_not_initialize_login)?;
                 let req = login::ClientLoginStartRequest {
                     username: username.into(),
                     login_start_request: message,
@@ -79,7 +80,7 @@ impl CommonComponent<LoginForm> for LoginForm {
                 Ok(true)
             }
             Msg::AuthenticationStartResponse((login_start, res)) => {
-                let res = res.context("Could not log in (invalid response to login start)")?;
+                let res = res.context(t().could_not_log_in_bad_response)?;
                 let login_finish =
                     match opaque::client::login::finish_login(login_start, res.credential_response)
                     {
@@ -87,7 +88,7 @@ impl CommonComponent<LoginForm> for LoginForm {
                             // Common error, we want to print a full error to the console but only a
                             // simple one to the user.
                             error!(&format!("Invalid username or password: {}", e));
-                            self.common.error = Some(anyhow!("Invalid username or password"));
+                            self.common.error = Some(anyhow!(t().invalid_credentials));
                             return Ok(true);
                         }
                         Ok(l) => l,
@@ -106,7 +107,7 @@ impl CommonComponent<LoginForm> for LoginForm {
             Msg::AuthenticationFinishResponse(user_info) => {
                 ctx.props()
                     .on_logged_in
-                    .emit(user_info.context("Could not log in")?);
+                    .emit(user_info.context(t().could_not_log_in)?);
                 Ok(true)
             }
             Msg::AuthenticationRefreshResponse(user_info) => {
@@ -153,7 +154,7 @@ impl Component for LoginForm {
         if self.refreshing {
             html! {
               <div>
-                <img src={"spinner.gif"} alt={"Loading"} />
+                <img src={"spinner.gif"} alt={t().loading_alt} />
               </div>
             }
         } else {
@@ -171,7 +172,7 @@ impl Component for LoginForm {
                     class_valid="has-success"
                     form={&self.form}
                     field_name="username"
-                    placeholder="Username"
+                    placeholder={t().username}
                     autocomplete="username"
                     oninput={link.callback(|_| Msg::Update)} />
                 </div>
@@ -188,11 +189,11 @@ impl Component for LoginForm {
                     form={&self.form}
                     field_name="password"
                     input_type="password"
-                    placeholder="Password"
+                    placeholder={t().password}
                     autocomplete="current-password" />
                 </div>
                 <Submit
-                  text="Login"
+                  text={t().login}
                   disabled={self.common.is_task_running()}
                   onclick={link.callback(|e: MouseEvent| {e.prevent_default(); Msg::Submit})}>
                   { if password_reset_enabled {
@@ -201,7 +202,7 @@ impl Component for LoginForm {
                         classes="btn-link btn"
                         disabled={self.common.is_task_running()}
                         to={AppRoute::StartResetPassword}>
-                        {"Forgot your password?"}
+                        {t().forgot_password}
                       </Link>
                     }
                   } else {

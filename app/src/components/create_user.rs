@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::{
         form::{
@@ -117,7 +118,7 @@ impl CommonComponent<CreateUserForm> for CreateUserForm {
                 Ok(true)
             }
             Msg::SubmitForm => {
-                ensure!(self.form.validate(), "Check the form for errors");
+                ensure!(self.form.validate(), t().check_form_errors);
 
                 let all_values = read_all_form_attributes(
                     self.attributes_schema.iter().flatten(),
@@ -154,7 +155,7 @@ impl CommonComponent<CreateUserForm> for CreateUserForm {
                     ctx,
                     req,
                     Msg::CreateUserResponse,
-                    "Error trying to create user",
+                    t().err_create_user,
                 );
                 Ok(true)
             }
@@ -242,7 +243,7 @@ impl Component for CreateUserForm {
             ctx,
             get_user_attributes_schema::Variables {},
             Msg::ListAttributesResponse,
-            "Error trying to fetch user schema",
+            t().err_fetch_user_schema,
         );
         component
     }
@@ -260,7 +261,7 @@ impl Component for CreateUserForm {
               <Field<CreateUserModel>
                 form={&self.form}
                 required=true
-                label="User name"
+                label={t().user_name}
                 field_name="username"
                 oninput={link.callback(|_| Msg::Update)} />
               {
@@ -273,14 +274,14 @@ impl Component for CreateUserForm {
               }
               <Field<CreateUserModel>
                 form={&self.form}
-                label="Password"
+                label={t().password}
                 field_name="password"
                 input_type="password"
                 autocomplete="new-password"
                 oninput={link.callback(|_| Msg::Update)} />
               <Field<CreateUserModel>
                 form={&self.form}
-                label="Confirm password"
+                label={t().confirm_password}
                 field_name="confirm_password"
                 input_type="password"
                 autocomplete="new-password"

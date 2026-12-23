@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::{
         form::{
@@ -88,7 +89,7 @@ impl CommonComponent<CreateGroupForm> for CreateGroupForm {
         match msg {
             Msg::Update => Ok(true),
             Msg::SubmitForm => {
-                ensure!(self.form.validate(), "Check the form for errors");
+                ensure!(self.form.validate(), t().check_form_errors);
 
                 let all_values = read_all_form_attributes(
                     self.attributes_schema.iter().flatten(),
@@ -120,7 +121,7 @@ impl CommonComponent<CreateGroupForm> for CreateGroupForm {
                     ctx,
                     req,
                     Msg::CreateGroupResponse,
-                    "Error trying to create group",
+                    t().err_create_group,
                 );
                 Ok(true)
             }
@@ -162,7 +163,7 @@ impl Component for CreateGroupForm {
                 ctx,
                 get_group_attributes_schema::Variables {},
                 Msg::ListAttributesResponse,
-                "Error trying to fetch group schema",
+                t().err_fetch_group_schema,
             );
         component
     }
@@ -178,12 +179,12 @@ impl Component for CreateGroupForm {
             <form class="form py-3" style="max-width: 636px"
               ref={self.form_ref.clone()}>
               <div class="row mb-3">
-                <h5 class="fw-bold">{"Create a group"}</h5>
+                <h5 class="fw-bold">{t().create_a_group}</h5>
               </div>
               <Field<CreateGroupModel>
                 form={&self.form}
                 required=true
-                label="Group name"
+                label={t().group_name}
                 field_name="groupname"
                 oninput={link.callback(|_| Msg::Update)} />
               {

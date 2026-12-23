@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::select::{Select, SelectOption, SelectOptionProps},
     infra::common_component::{CommonComponent, CommonComponentParts},
@@ -95,7 +96,7 @@ impl AddGroupMemberComponent {
             ctx,
             list_user_names::Variables { filters: None },
             Msg::UserListResponse,
-            "Error trying to fetch user list",
+            t().err_fetch_user_list,
         );
     }
 
@@ -111,7 +112,7 @@ impl AddGroupMemberComponent {
                 group: ctx.props().group_id,
             },
             Msg::AddMemberResponse,
-            "Error trying to initiate adding the user to a group",
+            t().err_add_user_to_group,
         );
         Ok(true)
     }
@@ -182,14 +183,14 @@ impl Component for AddGroupMemberComponent {
                   disabled={self.selected_user.is_none() || self.common.is_task_running()}
                   onclick={link.callback(|_| Msg::SubmitAddMember)}>
                    <i class="bi-person-plus me-2"></i>
-                  {"Add to group"}
+                  {t().add_to_group}
                 </button>
               </div>
             </div>
             }
         } else {
             html! {
-              {"Loading groups"}
+              {t().loading_groups}
             }
         }
     }

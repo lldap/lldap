@@ -1,3 +1,4 @@
+use crate::i18n::{attribute_label, t};
 use crate::{
     components::form::{date_input::DateTimeInput, file_input::JpegFileInput},
     infra::{schema::AttributeType, tooltip::Tooltip},
@@ -68,7 +69,7 @@ fn attribute_label(props: &AttributeLabelProps) -> Html {
         <label for={props.name.clone()}
             class="form-label col-4 col-form-label"
             >
-            {props.name[0..1].to_uppercase() + &props.name[1..].replace('_', " ")}
+            {attribute_label(&props.name)}
             {if props.required { html!{<span class="text-danger">{"*"}</span>} } else { html!{} }}
             {":"}
             <button
@@ -77,7 +78,7 @@ fn attribute_label(props: &AttributeLabelProps) -> Html {
                 data-bs-placement="right"
                 title={props.name.clone()}
                 ref={tooltip_ref}>
-                <i class="bi bi-info-circle" aria-label="Info" />
+                <i class="bi bi-info-circle" aria-label={t().info} />
             </button>
         </label>
     }
@@ -180,7 +181,7 @@ impl Component for ListAttributeInput {
                         class="btn btn-danger"
                         type="button"
                         onclick={link.callback(move |_| ListAttributeInputMsg::Remove(i))}>
-                        <i class="bi-x-circle-fill" aria-label="Remove value" />
+                        <i class="bi-x-circle-fill" aria-label={t().remove_value} />
                     </button>
                     </div>
                 }).collect::<Html>()}
@@ -189,7 +190,7 @@ impl Component for ListAttributeInput {
                     type="button"
                     onclick={link.callback(|_| ListAttributeInputMsg::Append)}>
                     <i class="bi-plus-circle me-2"></i>
-                    {"Add value"}
+                    {t().add_value}
                 </button>
                 </div>
             </div>

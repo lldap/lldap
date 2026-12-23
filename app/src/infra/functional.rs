@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::infra::api::HostService;
 use anyhow::Result;
 use graphql_client::GraphQLQuery;
@@ -42,7 +43,7 @@ where
             move |variables| {
                 let task = HostService::graphql_query::<QueryType>(
                     variables.clone(),
-                    "Failed graphql query",
+                    t().failed_graphql_query,
                 );
 
                 spawn_local(async move {

@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use std::{fmt::Display, str::FromStr};
 
 use anyhow::{Error, Ok, Result, bail};
@@ -47,13 +48,13 @@ fn to_base64(file: &JsFile) -> Result<String> {
         JsFile {
             file: Some(_),
             contents: None,
-        } => bail!("Image file hasn't finished loading, try again"),
+        } => bail!(t().image_not_loaded),
         JsFile {
             file: Some(_),
             contents: Some(data),
         } => {
             if !is_valid_jpeg(data.as_slice()) {
-                bail!("Chosen image is not a valid JPEG");
+                bail!(t().image_not_jpeg);
             }
             Ok(base64::engine::general_purpose::STANDARD.encode(data))
         }
@@ -75,7 +76,7 @@ pub enum Msg {
     Update,
     /// A new file was selected.
     FileSelected(File),
-    /// The "Clear" button for the avatar was clicked.
+    /// The t().clear button for the avatar was clicked.
     ClearClicked,
     /// A picked file finished loading.
     FileLoaded(String, Result<Vec<u8>>),
@@ -156,7 +157,7 @@ impl Component for JpegFileInput {
                     if !is_valid_jpeg(data.as_slice()) {
                         // Clear the selection.
                         self.avatar = Some(JsFile::default());
-                        // TODO: bail!("Chosen image is not a valid JPEG");
+                        // TODO: bail!(t().image_not_jpeg);
                     } else {
                         avatar.contents = Some(data);
                         return true;
@@ -198,7 +199,7 @@ impl Component for JpegFileInput {
                         id="avatarClear"
                         type="button"
                         onclick={link.callback(|_| {Msg::ClearClicked})}>
-                        {"Clear"}
+                        {t().clear}
                         </button>
                 </div>
                 <div class="col-4">

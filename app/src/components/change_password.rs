@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::{
         form::{field::Field, submit::Submit},
@@ -87,19 +88,19 @@ impl CommonComponent<ChangePasswordForm> for ChangePasswordForm {
             Msg::FormUpdate => Ok(true),
             Msg::Submit => {
                 if !self.form.validate() {
-                    bail!("Check the form for errors");
+                    bail!(t().check_form_errors);
                 }
                 if ctx.props().is_admin {
                     self.handle_msg(ctx, Msg::SubmitNewPassword)
                 } else {
                     let old_password = self.form.model().old_password;
                     if old_password.is_empty() {
-                        bail!("Current password should not be empty");
+                        bail!(t().current_password_empty);
                     }
                     let mut rng = rand::rngs::OsRng;
                     let login_start_request =
                         opaque::client::login::start_login(&old_password, &mut rng)
-                            .context("Could not initialize login")?;
+                            .context(t().could_not_initialize_login)?;
                     self.opaque_data = OpaqueData::Login(login_start_request.state);
                     let req = login::ClientLoginStartRequest {
                         username: ctx.props().username.clone().into(),
@@ -114,7 +115,7 @@ impl CommonComponent<ChangePasswordForm> for ChangePasswordForm {
                 }
             }
             Msg::AuthenticationStartResponse(res) => {
-                let res = res.context("Could not initiate login")?;
+                let res = res.context(t().could_not_initiate_login)?;
                 match self.opaque_data.take() {
                     OpaqueData::Login(l) => {
                         opaque::client::login::finish_login(l, res.credential_response).map_err(
@@ -122,7 +123,7 @@ impl CommonComponent<ChangePasswordForm> for ChangePasswordForm {
                                 // Common error, we want to print a full error to the console but only a
                                 // simple one to the user.
                                 error!(&format!("Invalid username or password: {}", e));
-                                anyhow!("Invalid username or password")
+                                anyhow!(t().invalid_credentials)
                             },
                         )?;
                     }
@@ -137,7 +138,7 @@ impl CommonComponent<ChangePasswordForm> for ChangePasswordForm {
                     new_password.as_bytes(),
                     &mut rng,
                 )
-                .context("Could not initiate password change")?;
+                .context(t().could_not_initiate_password_change)?;
                 let req = registration::ClientRegistrationStartRequest {
                     username: ctx.props().username.clone().into(),
                     registration_start_request: registration_start_request.message,
@@ -151,7 +152,7 @@ impl CommonComponent<ChangePasswordForm> for ChangePasswordForm {
                 Ok(true)
             }
             Msg::RegistrationStartResponse(res) => {
-                let res = res.context("Could not initiate password change")?;
+                let res = res.context(t().could_not_initiate_password_change)?;
                 match self.opaque_data.take() {
                     OpaqueData::Registration(registration) => {
                         let mut rng = rand::rngs::OsRng;
@@ -161,7 +162,7 @@ impl CommonComponent<ChangePasswordForm> for ChangePasswordForm {
                                 res.registration_response,
                                 &mut rng,
                             )
-                            .context("Error during password change")?;
+                            .context(t().error_during_password_change)?;
                         let req = registration::ClientRegistrationFinishRequest {
                             server_data: res.server_data,
                             registration_upload: registration_finish.message,
@@ -220,7 +221,7 @@ impl Component for ChangePasswordForm {
           <>
             <div class="mb-2 mt-2">
               <h5 class="fw-bold">
-                {"Change password"}
+                {t().change_password}
               </h5>
             </div>
             {
@@ -237,7 +238,7 @@ impl Component for ChangePasswordForm {
                 <Field<FormModel>
                   form={&self.form}
                   required=true
-                  label="Current password"
+                  label={t().current_password}
                   field_name="old_password"
                   input_type="password"
                   autocomplete="current-password"
@@ -246,7 +247,7 @@ impl Component for ChangePasswordForm {
               <Field<FormModel>
                 form={&self.form}
                 required=true
-                label="New password"
+                label={t().new_password}
                 field_name="password"
                 input_type="password"
                 autocomplete="new-password"
@@ -254,7 +255,7 @@ impl Component for ChangePasswordForm {
               <Field<FormModel>
                 form={&self.form}
                 required=true
-                label="Confirm password"
+                label={t().confirm_password}
                 field_name="confirm_password"
                 input_type="password"
                 autocomplete="new-password"
@@ -262,12 +263,12 @@ impl Component for ChangePasswordForm {
               <Submit
                 disabled={self.common.is_task_running()}
                 onclick={link.callback(|e: MouseEvent| {e.prevent_default(); Msg::Submit})}
-                text="Save changes" >
+                text={t().save_changes} >
                 <Link
                   classes="btn btn-secondary ms-2 col-auto col-form-label"
                   to={AppRoute::UserDetails{user_id: ctx.props().username.clone()}}>
                   <i class="bi-arrow-return-left me-2"></i>
-                  {"Back"}
+                  {t().back}
                 </Link>
               </Submit>
             </form>

@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     components::router::{AppRoute, Link},
     infra::{
@@ -40,7 +41,7 @@ impl CommonComponent<ResetPasswordStep1Form> for ResetPasswordStep1Form {
             Msg::Update => Ok(true),
             Msg::Submit => {
                 if !self.form.validate() {
-                    bail!("Check the form for errors");
+                    bail!(t().check_form_errors);
                 }
                 let FormModel { username } = self.form.model();
                 self.common.call_backend(
@@ -98,7 +99,7 @@ impl Component for ResetPasswordStep1Form {
                     class_valid="has-success"
                     form={&self.form}
                     field_name="username"
-                    placeholder="Username or email"
+                    placeholder={t().username_or_email}
                     autocomplete="username"
                     oninput={link.callback(|_| Msg::Update)} />
                 </div>
@@ -119,13 +120,13 @@ impl Component for ResetPasswordStep1Form {
                             disabled={self.common.is_task_running()}
                             onclick={link.callback(|e: MouseEvent| {e.prevent_default(); Msg::Submit})}>
                             <i class="bi-check-circle me-2"/>
-                            {"Reset password"}
+                            {t().reset_password}
                           </button>
                           <Link
                             classes="btn-link btn"
                             disabled={self.common.is_task_running()}
                             to={AppRoute::Login}>
-                            {"Back"}
+                            {t().back}
                           </Link>
                         </div>
                     }
