@@ -1,4 +1,5 @@
 pub mod attribute_input;
+mod avatar_image;
 pub mod checkbox;
 pub mod date_input;
 pub mod field;

@@ -18,7 +18,7 @@ gloo-console = "0.4"
 gloo-file = "0.4"
 gloo-net = "0.7"
 graphql_client = { workspace = true }
-image = { workspace = true }
+image = { workspace = true, features = ["png", "gif", "webp"] }
 jwt = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }
