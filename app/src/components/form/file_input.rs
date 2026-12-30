@@ -1,84 +1,25 @@
-use std::{fmt::Display, str::FromStr};
-
-use anyhow::{Error, Ok, Result, bail};
-use base64::Engine;
+use super::avatar_image::to_jpeg;
+use anyhow::{Context as _, Result};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use gloo_file::{
     File,
     callbacks::{FileReader, read_as_bytes},
 };
-use web_sys::{FileList, HtmlInputElement, InputEvent};
-use yew::Properties;
+use web_sys::{HtmlInputElement, InputEvent};
 use yew::{prelude::*, virtual_dom::AttrValue};
 
-#[derive(Default)]
-struct JsFile {
-    file: Option<File>,
-    contents: Option<Vec<u8>>,
-}
-
-impl Display for JsFile {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            self.file.as_ref().map(File::name).unwrap_or_default()
-        )
-    }
-}
-
-impl FromStr for JsFile {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self> {
-        if s.is_empty() {
-            Ok(JsFile::default())
-        } else {
-            bail!("Building file from non-empty string")
-        }
-    }
-}
-
-fn to_base64(file: &JsFile) -> Result<String> {
-    match file {
-        JsFile {
-            file: None,
-            contents: None,
-        } => Ok(String::new()),
-        JsFile {
-            file: Some(_),
-            contents: None,
-        } => bail!("Image file hasn't finished loading, try again"),
-        JsFile {
-            file: Some(_),
-            contents: Some(data),
-        } => {
-            if !is_valid_jpeg(data.as_slice()) {
-                bail!("Chosen image is not a valid JPEG");
-            }
-            Ok(base64::engine::general_purpose::STANDARD.encode(data))
-        }
-        JsFile {
-            file: None,
-            contents: Some(data),
-        } => Ok(base64::engine::general_purpose::STANDARD.encode(data)),
-    }
-}
-
-/// A [yew::Component] to display the user details, with a form allowing to edit them.
 pub struct JpegFileInput {
-    // None means that the avatar hasn't changed.
-    avatar: Option<JsFile>,
+    // Keep the submitted value and preview intact until a replacement is ready.
+    avatar: String,
     reader: Option<FileReader>,
+    error: Option<String>,
+    input: NodeRef,
 }
 
 pub enum Msg {
-    Update,
-    /// A new file was selected.
     FileSelected(File),
-    /// The "Clear" button for the avatar was clicked.
     ClearClicked,
-    /// A picked file finished loading.
-    FileLoaded(String, Result<Vec<u8>>),
+    FileLoaded(Result<Vec<u8>>),
 }
 
 #[derive(Properties, Clone, PartialEq, Eq)]
@@ -87,151 +28,109 @@ pub struct Props {
     pub value: Option<String>,
 }
 
+impl JpegFileInput {
+    fn reset_input(&self) {
+        if let Some(input) = self.input.cast::<HtmlInputElement>() {
+            input.set_value("");
+        }
+    }
+}
+
 impl Component for JpegFileInput {
     type Message = Msg;
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
         Self {
-            avatar: Some(JsFile {
-                file: None,
-                contents: ctx
-                    .props()
-                    .value
-                    .as_ref()
-                    .and_then(|x| base64::engine::general_purpose::STANDARD.decode(x).ok()),
-            }),
+            avatar: ctx.props().value.clone().unwrap_or_default(),
             reader: None,
+            error: None,
+            input: NodeRef::default(),
         }
     }
 
     fn changed(&mut self, ctx: &Context<Self>) -> bool {
-        self.avatar = Some(JsFile {
-            file: None,
-            contents: ctx
-                .props()
-                .value
-                .as_ref()
-                .and_then(|x| base64::engine::general_purpose::STANDARD.decode(x).ok()),
-        });
+        self.avatar = ctx.props().value.clone().unwrap_or_default();
         self.reader = None;
+        self.error = None;
+        self.reset_input();
         true
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::Update => true,
-            Msg::FileSelected(new_avatar) => {
-                if self
-                    .avatar
-                    .as_ref()
-                    .and_then(|f| f.file.as_ref().map(|f| f.name()))
-                    != Some(new_avatar.name())
-                {
-                    let file_name = new_avatar.name();
-                    let link = ctx.link().clone();
-                    self.reader = Some(read_as_bytes(&new_avatar, move |res| {
-                        link.send_message(Msg::FileLoaded(
-                            file_name,
-                            res.map_err(|e| anyhow::anyhow!("{:#}", e)),
-                        ))
-                    }));
-                    self.avatar = Some(JsFile {
-                        file: Some(new_avatar),
-                        contents: None,
-                    });
-                }
-                true
+            Msg::FileSelected(file) => {
+                self.error = None;
+                let link = ctx.link().clone();
+                // Dropping the previous FileReader cancels its read and callback.
+                self.reader = Some(read_as_bytes(&file, move |result| {
+                    link.send_message(Msg::FileLoaded(
+                        result.context("Could not read the image. Try selecting it again."),
+                    ));
+                }));
             }
             Msg::ClearClicked => {
-                self.avatar = Some(JsFile::default());
-                true
+                self.reader = None;
+                self.error = None;
+                self.avatar.clear();
+                self.reset_input();
             }
-            Msg::FileLoaded(file_name, data) => {
-                if let Some(avatar) = &mut self.avatar
-                    && let Some(file) = &avatar.file
-                    && file.name() == file_name
-                    && let Result::Ok(data) = data
-                {
-                    if !is_valid_jpeg(data.as_slice()) {
-                        // Clear the selection.
-                        self.avatar = Some(JsFile::default());
-                        // TODO: bail!("Chosen image is not a valid JPEG");
-                    } else {
-                        avatar.contents = Some(data);
-                        return true;
+            Msg::FileLoaded(result) => {
+                self.reader = None;
+                match result.and_then(to_jpeg) {
+                    Ok(jpeg) => self.avatar = STANDARD.encode(jpeg),
+                    Err(error) => {
+                        self.error = Some(error.to_string());
+                        self.reset_input();
                     }
                 }
-                self.reader = None;
-                true
             }
         }
+        true
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let link = &ctx.link();
-
-        let avatar_string = match &self.avatar {
-            Some(avatar) => {
-                let avatar_base64 = to_base64(avatar);
-                avatar_base64.as_deref().unwrap_or("").to_owned()
-            }
-            None => String::new(),
-        };
+        let link = ctx.link();
         html! {
             <div class="row align-items-center">
                 <div class="col-5">
-                    <input type="hidden" name={ctx.props().name.clone()} value={avatar_string.clone()} />
+                    <input type="hidden" name={ctx.props().name.clone()} value={self.avatar.clone()} />
                     <input
+                        ref={self.input.clone()}
                         class="form-control"
                         id="avatarInput"
                         type="file"
-                        accept="image/jpeg"
-                        oninput={link.callback(|e: InputEvent| {
+                        accept="image/jpeg,image/png,image/gif,image/webp"
+                        oninput={link.batch_callback(|e: InputEvent| {
                             let input: HtmlInputElement = e.target_unchecked_into();
-                            Self::upload_files(input.files())
+                            input.files()?.item(0).map(|file| Msg::FileSelected(file.into()))
                         })} />
+                    if self.reader.is_some() {
+                        <div role="status">{"Loading image…"}</div>
+                    }
+                    if let Some(error) = &self.error {
+                        <div class="text-danger" role="alert">{error}</div>
+                    }
                 </div>
                 <div class="col-3">
                     <button
                         class="btn btn-secondary col-auto"
                         id="avatarClear"
                         type="button"
-                        onclick={link.callback(|_| {Msg::ClearClicked})}>
+                        onclick={link.callback(|_| Msg::ClearClicked)}>
                         {"Clear"}
-                        </button>
+                    </button>
                 </div>
                 <div class="col-4">
-                {
-                    if !avatar_string.is_empty() {
-                        html!{
-                            <img
+                    if !self.avatar.is_empty() {
+                        <img
                             id="avatarDisplay"
-                            src={format!("data:image/jpeg;base64, {}", avatar_string)}
+                            src={format!("data:image/jpeg;base64, {}", self.avatar)}
                             style="max-height:128px;max-width:128px;height:auto;width:auto;"
                             alt="Avatar" />
-                        }
-                    } else { html! {} }
-                }
+                    }
                 </div>
             </div>
         }
     }
-}
-
-impl JpegFileInput {
-    fn upload_files(files: Option<FileList>) -> Msg {
-        match files {
-            Some(files) if files.length() > 0 => {
-                Msg::FileSelected(File::from(files.item(0).unwrap()))
-            }
-            Some(_) | None => Msg::Update,
-        }
-    }
-}
-
-fn is_valid_jpeg(bytes: &[u8]) -> bool {
-    image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg)
-        .decode()
-        .is_ok()
 }
