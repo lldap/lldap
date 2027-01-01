@@ -27,6 +27,20 @@ html.dark .nav-link {
   color: #e1e1e1
 }
 
+html.dark .btn-outline-secondary {
+  color: #e1e1e1
+}
+
+/* Only show the focus ring for keyboard navigation. */
+.btn-check:focus:not(:focus-visible) + .btn {
+  box-shadow: none !important;
+}
+
+.btn-check + .btn:hover,
+.btn-check:focus-visible + .btn {
+  filter: brightness(85%);
+}
+
 .nav-link {
   color: #212529
 }

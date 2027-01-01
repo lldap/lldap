@@ -62,7 +62,7 @@ pub fn banner(props: &Props) -> Html {
               } } else { html!{} } }
             </ul>
             <UserMenu username={props.username.clone()} on_logged_out={props.on_logged_out.clone()}/>
-            <DarkModeToggle />
+            <ThemeSelector />
           </div>
         </div>
       </header>
@@ -115,18 +115,43 @@ fn user_menu(props: &UserMenuProps) -> Html {
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = darkmode)]
-    fn toggleDarkMode(doSave: bool);
+    fn setDarkMode(darkMode: bool, doSave: bool);
 
-    #[wasm_bindgen]
-    fn inDarkMode() -> bool;
+    #[wasm_bindgen(js_namespace = darkmode)]
+    fn resetDarkMode();
+
+    #[wasm_bindgen(js_namespace = darkmode)]
+    fn getSavedColorScheme() -> String;
 }
 
-#[function_component(DarkModeToggle)]
-fn dark_mode_toggle() -> Html {
+#[function_component(ThemeSelector)]
+fn theme_selector() -> Html {
+    let saved = getSavedColorScheme();
+    // Nothing is saved when following the system theme.
+    let current = if saved.is_empty() { "system" } else { &saved };
+    let buttons = [
+        ("light", "Light theme", "bi-sun"),
+        ("dark", "Dark theme", "bi-moon"),
+        ("system", "System theme", "bi-display"),
+    ]
+    .map(|(theme, label, icon)| {
+        let id = format!("theme-{theme}");
+        let onchange = move |_| match theme {
+            "system" => resetDarkMode(),
+            _ => setDarkMode(theme == "dark", true),
+        };
+        html! {
+          <>
+            <input type="radio" class="btn-check" name="theme" id={id.clone()} checked={current == theme} {onchange} />
+            <label class="btn btn-sm btn-outline-secondary" for={id} title={label}>
+              <i class={icon} role="img" aria-label={label}></i>
+            </label>
+          </>
+        }
+    });
     html! {
-      <div class="form-check form-switch">
-        <input class="form-check-input" onclick={|_| toggleDarkMode(true)} type="checkbox" id="darkModeToggle" checked={inDarkMode()}/>
-        <label class="form-check-label" for="darkModeToggle">{"Dark mode"}</label>
+      <div class="btn-group ms-2" role="group" aria-label="Theme">
+        {for buttons}
       </div>
     }
 }
