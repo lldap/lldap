@@ -4,7 +4,14 @@ use actix_rt::net::TcpStream;
 use actix_server::ServerBuilder;
 use actix_service::{ServiceFactoryExt, fn_service};
 use anyhow::{Context, Result};
-use ldap3_proto::{LdapCodec, control::LdapControl, proto::LdapMsg, proto::LdapOp};
+use ldap3_proto::{
+    LdapCodec,
+    control::LdapControl,
+    proto::{
+        LdapBindResponse, LdapExtendedResponse, LdapMsg, LdapOp, LdapResult as LdapResultOp,
+        LdapResultCode,
+    },
+};
 use lldap_access_control::AccessControlledBackendHandler;
 use lldap_domain_handlers::handler::{BackendHandler, LoginHandler};
 use lldap_ldap::{LdapHandler, LdapInfo};
@@ -13,6 +20,57 @@ use tokio_rustls::TlsAcceptor as RustlsTlsAcceptor;
 use tokio_util::codec::{FramedRead, FramedWrite};
 use tracing::{debug, error, info, instrument};
 use uuid::Uuid;
+
+/// OID of the first request control that LLDAP does not recognise and that
+/// the client marked critical, if any.
+///
+/// RFC 4511 section 4.1.11: if the server does not recognise the control
+/// type and the criticality field is TRUE, the server MUST NOT perform the
+/// operation and, for operations that have a response message, MUST return
+/// `unavailableCriticalExtension`. The root DSE advertises no
+/// `supportedControl`, so every unrecognised critical control is rejected.
+/// Non-critical unrecognised controls are ignored, as the RFC allows.
+fn unrecognised_critical_control(controls: &[LdapControl]) -> Option<&str> {
+    controls.iter().find_map(|control| match control {
+        LdapControl::Unknown {
+            oid,
+            criticality: true,
+            ..
+        } => Some(oid.as_str()),
+        _ => None,
+    })
+}
+
+/// Error response for a request rejected because of an unrecognised
+/// critical control, in the response type matching the request operation.
+/// Returns `None` for operations that have no response message (unbind and
+/// abandon), which are simply not performed.
+fn unavailable_critical_extension_response(request: &LdapOp, oid: &str) -> Option<LdapOp> {
+    let result = LdapResultOp {
+        code: LdapResultCode::UnavailableCriticalExtension,
+        matcheddn: String::new(),
+        message: format!("Unrecognised critical control: {oid}"),
+        referral: vec![],
+    };
+    match request {
+        LdapOp::BindRequest(_) => Some(LdapOp::BindResponse(LdapBindResponse {
+            res: result,
+            saslcreds: None,
+        })),
+        LdapOp::SearchRequest(_) => Some(LdapOp::SearchResultDone(result)),
+        LdapOp::ModifyRequest(_) => Some(LdapOp::ModifyResponse(result)),
+        LdapOp::AddRequest(_) => Some(LdapOp::AddResponse(result)),
+        LdapOp::DelRequest(_) => Some(LdapOp::DelResponse(result)),
+        LdapOp::ModifyDNRequest(_) => Some(LdapOp::ModifyDNResponse(result)),
+        LdapOp::CompareRequest(_) => Some(LdapOp::CompareResult(result)),
+        LdapOp::ExtendedRequest(_) => Some(LdapOp::ExtendedResponse(LdapExtendedResponse {
+            res: result,
+            name: None,
+            value: None,
+        })),
+        _ => None,
+    }
+}
 
 #[instrument(skip_all, level = "info", name = "LDAP request", fields(session_id = %session.session_uuid()))]
 async fn handle_ldap_message<Backend, Writer>(
@@ -27,6 +85,25 @@ where
 {
     use futures_util::SinkExt;
     let msg = msg.context("while receiving LDAP op")?;
+    if let Some(oid) = unrecognised_critical_control(&msg.ctrl) {
+        info!(
+            "Received unrecognised critical control: {}, rejecting the operation",
+            oid
+        );
+        if let Some(response) = unavailable_critical_extension_response(&msg.op, oid) {
+            resp.send(LdapMsg {
+                msgid: msg.msgid,
+                op: response,
+                ctrl: vec![],
+            })
+            .await
+            .context("while sending a response: {:#}")?;
+            resp.flush()
+                .await
+                .context("while flushing responses: {:#}")?;
+        }
+        return Ok(true);
+    }
     for control in msg.ctrl.iter() {
         if let LdapControl::Unknown { oid, .. } = control {
             info!("Received unknown control: {}, ignoring", oid);
@@ -194,5 +271,76 @@ where
         })
     } else {
         server_builder
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ldap3_proto::proto::LdapSearchRequest;
+
+    fn unknown_control(criticality: bool) -> LdapControl {
+        LdapControl::Unknown {
+            oid: "1.3.6.1.4.1.99999.7.1".to_string(),
+            criticality,
+            value: None,
+        }
+    }
+
+    #[test]
+    fn critical_unknown_control_is_rejected() {
+        let controls = vec![unknown_control(true)];
+        assert_eq!(
+            unrecognised_critical_control(&controls),
+            Some("1.3.6.1.4.1.99999.7.1")
+        );
+    }
+
+    #[test]
+    fn non_critical_unknown_control_is_ignored() {
+        let controls = vec![unknown_control(false)];
+        assert_eq!(unrecognised_critical_control(&controls), None);
+    }
+
+    #[test]
+    fn no_controls_are_ignored() {
+        assert_eq!(unrecognised_critical_control(&[]), None);
+    }
+
+    #[test]
+    fn search_with_critical_unknown_control_gets_result_code_12() {
+        let request = LdapOp::SearchRequest(LdapSearchRequest {
+            base: String::new(),
+            scope: ldap3_proto::proto::LdapSearchScope::Base,
+            aliases: ldap3_proto::proto::LdapDerefAliases::Never,
+            sizelimit: 0,
+            timelimit: 0,
+            typesonly: false,
+            filter: ldap3_proto::proto::LdapFilter::Present("objectClass".to_string()),
+            attrs: vec![],
+        });
+        let response =
+            unavailable_critical_extension_response(&request, "1.3.6.1.4.1.99999.7.1")
+                .expect("search has a response message");
+        match response {
+            LdapOp::SearchResultDone(result) => {
+                assert_eq!(
+                    result.code,
+                    LdapResultCode::UnavailableCriticalExtension
+                );
+            }
+            other => panic!("expected SearchResultDone, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unbind_with_critical_unknown_control_has_no_response() {
+        assert!(
+            unavailable_critical_extension_response(
+                &LdapOp::UnbindRequest,
+                "1.3.6.1.4.1.99999.7.1"
+            )
+            .is_none()
+        );
     }
 }
