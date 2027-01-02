@@ -443,6 +443,26 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
+    fn boolean_attribute_equality_filter() {
+        let field = AttributeName::from("active");
+        let filter =
+            get_user_attribute_equality_filter(&field, AttributeType::Boolean, false, "FALSE")
+                .unwrap();
+        assert_eq!(
+            filter,
+            UserRequestFilter::Or(vec![
+                UserRequestFilter::AttributeEquality(field.clone(), false.into()),
+                UserRequestFilter::AttributeEquality(field.clone(), false.into()),
+            ]),
+        );
+        assert_eq!(
+            get_user_attribute_equality_filter(&field, AttributeType::Boolean, false, "maybe")
+                .unwrap(),
+            UserRequestFilter::False,
+        );
+    }
+
+    #[test]
     fn hidden_builtin_aliases_are_unknown_in_filters() {
         let attributes: Vec<_> = [
             ("first_name", AttributeType::String),

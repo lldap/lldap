@@ -146,6 +146,7 @@ impl Component for CreateGroupAttributeForm {
                 <option value="Integer">{"Integer"}</option>
                 <option value="JpegPhoto">{"Jpeg"}</option>
                 <option value="DateTime">{"DateTime"}</option>
+                <option value="Boolean">{"Boolean"}</option>
               </Select<CreateGroupAttributeModel>>
               <CheckBox<CreateGroupAttributeModel>
                 label="Multiple values"

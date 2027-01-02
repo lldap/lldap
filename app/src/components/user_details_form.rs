@@ -194,7 +194,7 @@ fn get_custom_attribute_static(
         .map(|attribute| attribute.value.clone())
         .unwrap_or_default();
     let value_to_str = match attribute_schema.attribute_type {
-        AttributeType::String | AttributeType::Integer => |v: String| v,
+        AttributeType::String | AttributeType::Integer | AttributeType::Boolean => |v: String| v,
         AttributeType::DateTime => |v: String| {
             console!(format!("Parsing date: {}", &v));
             chrono::DateTime::parse_from_rfc3339(&v)

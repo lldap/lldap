@@ -1,4 +1,5 @@
 pub mod attribute_input;
+pub mod boolean_input;
 pub mod checkbox;
 pub mod date_input;
 pub mod field;

@@ -148,6 +148,7 @@ impl Component for CreateUserAttributeForm {
                 <option value="Integer">{"Integer"}</option>
                 <option value="JpegPhoto">{"Jpeg"}</option>
                 <option value="DateTime">{"DateTime"}</option>
+                <option value="Boolean">{"Boolean"}</option>
               </Select<CreateUserAttributeModel>>
               <CheckBox<CreateUserAttributeModel>
                 label="Multiple values"

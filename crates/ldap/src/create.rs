@@ -471,6 +471,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_create_user_with_boolean_attributes() {
+        let mut mock = MockTestBackendHandler::new();
+        mock.expect_get_schema().times(1).returning(|| {
+            Ok(schema_with_user_attributes(vec![
+                user_attribute_schema("active", AttributeType::Boolean, false),
+                user_attribute_schema("flags", AttributeType::Boolean, true),
+            ]))
+        });
+        mock.expect_create_user()
+            .withf(|request| {
+                let active = Attribute {
+                    name: AttributeName::from("active"),
+                    value: true.into(),
+                };
+                let flags = Attribute {
+                    name: AttributeName::from("flags"),
+                    value: vec![true, false].into(),
+                };
+                request.attributes.len() == 2
+                    && request.attributes.contains(&active)
+                    && request.attributes.contains(&flags)
+            })
+            .times(1)
+            .return_once(|_| Ok(()));
+        assert_eq!(
+            create_user(
+                &mock,
+                UserId::new("bob"),
+                vec![
+                    LdapPartialAttribute {
+                        atype: "cn".to_owned(),
+                        vals: vec![b"Bob".to_vec()],
+                    },
+                    LdapPartialAttribute {
+                        atype: "mail".to_owned(),
+                        vals: vec![b"bob@example.com".to_vec()],
+                    },
+                    LdapPartialAttribute {
+                        atype: "active".to_owned(),
+                        vals: vec![b"TRUE".to_vec()],
+                    },
+                    LdapPartialAttribute {
+                        atype: "flags".to_owned(),
+                        vals: vec![b"true".to_vec(), b"FALSE".to_vec()],
+                    },
+                ],
+            )
+            .await,
+            Ok(vec![make_add_response(
+                LdapResultCode::Success,
+                String::new()
+            )])
+        );
+    }
+
+    #[tokio::test]
     async fn test_create_user_rejects_undefined_attribute() {
         let mut mock = MockTestBackendHandler::new();
         mock.expect_get_schema()

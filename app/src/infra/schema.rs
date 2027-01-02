@@ -13,6 +13,7 @@ pub(crate) enum AttributeType {
     DateTime,
     #[strum(serialize = "JPEG_PHOTO", serialize = "JPEGPHOTO")]
     JpegPhoto,
+    Boolean,
 }
 
 pub fn validate_attribute_type(attribute_type: &str) -> Result<(), ValidationError> {
@@ -38,5 +39,8 @@ mod tests {
 
         let attr_type: AttributeType = "JpegPhoto".try_into().unwrap();
         assert_eq!(attr_type, AttributeType::JpegPhoto);
+
+        let attr_type: AttributeType = "BOOLEAN".try_into().unwrap();
+        assert_eq!(attr_type, AttributeType::Boolean);
     }
 }

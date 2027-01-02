@@ -147,6 +147,8 @@ impl From<AttributeValue> for Serialized {
             AttributeValue::JpegPhoto(Cardinality::Unbounded(l)) => Serialized::from(l),
             AttributeValue::DateTime(Cardinality::Singleton(dt)) => Serialized::from(dt),
             AttributeValue::DateTime(Cardinality::Unbounded(l)) => Serialized::from(l),
+            AttributeValue::Boolean(Cardinality::Singleton(b)) => Serialized::from(b),
+            AttributeValue::Boolean(Cardinality::Unbounded(l)) => Serialized::from(l),
         }
     }
 }
@@ -445,6 +447,9 @@ pub enum AttributeValue {
     Integer(Cardinality<i64>),
     JpegPhoto(Cardinality<JpegPhoto>),
     DateTime(Cardinality<NaiveDateTime>),
+    // Keep new variants at the end: existing attribute values are stored as
+    // bincode-encoded enum variants, so their order is part of the format.
+    Boolean(Cardinality<bool>),
 }
 
 impl AttributeValue {
@@ -454,6 +459,7 @@ impl AttributeValue {
             Self::Integer(_) => AttributeType::Integer,
             Self::JpegPhoto(_) => AttributeType::JpegPhoto,
             Self::DateTime(_) => AttributeType::DateTime,
+            Self::Boolean(_) => AttributeType::Boolean,
         }
     }
     pub fn as_str(&self) -> Option<&str> {
@@ -520,6 +526,17 @@ impl From<NaiveDateTime> for AttributeValue {
 impl From<Vec<NaiveDateTime>> for AttributeValue {
     fn from(l: Vec<NaiveDateTime>) -> Self {
         AttributeValue::DateTime(Cardinality::Unbounded(l))
+    }
+}
+
+impl From<bool> for AttributeValue {
+    fn from(b: bool) -> Self {
+        AttributeValue::Boolean(Cardinality::Singleton(b))
+    }
+}
+impl From<Vec<bool>> for AttributeValue {
+    fn from(l: Vec<bool>) -> Self {
+        AttributeValue::Boolean(Cardinality::Unbounded(l))
     }
 }
 
@@ -604,6 +621,7 @@ pub enum AttributeType {
     Integer,
     JpegPhoto,
     DateTime,
+    Boolean,
 }
 
 impl From<AttributeType> for Value {
