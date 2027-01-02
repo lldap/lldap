@@ -353,7 +353,20 @@ pub fn get_custom_attribute(
             AttributeValue::DateTime(Cardinality::Unbounded(l)) => {
                 l.iter().map(to_generalized_time).collect()
             }
+            AttributeValue::Boolean(Cardinality::Singleton(b)) => vec![bool_to_ldap(*b)],
+            AttributeValue::Boolean(Cardinality::Unbounded(l)) => {
+                l.iter().map(|b| bool_to_ldap(*b)).collect()
+            }
         })
+}
+
+/// Encodes a boolean as an LDAP boolean syntax value (RFC 4517, section 3.3.3).
+fn bool_to_ldap(value: bool) -> Vec<u8> {
+    if value {
+        b"TRUE".to_vec()
+    } else {
+        b"FALSE".to_vec()
+    }
 }
 
 #[derive(derive_more::From)]
@@ -543,6 +556,28 @@ mod tests {
                 .unwrap()
                 .base_dn_str,
             "ou=people,dc=example,dc=com"
+        );
+    }
+
+    #[test]
+    fn test_get_custom_attribute_boolean() {
+        let attributes = vec![
+            Attribute {
+                name: AttributeName::from("active"),
+                value: true.into(),
+            },
+            Attribute {
+                name: AttributeName::from("flags"),
+                value: vec![true, false].into(),
+            },
+        ];
+        assert_eq!(
+            get_custom_attribute(&attributes, &AttributeName::from("active")),
+            Some(vec![b"TRUE".to_vec()]),
+        );
+        assert_eq!(
+            get_custom_attribute(&attributes, &AttributeName::from("flags")),
+            Some(vec![b"TRUE".to_vec(), b"FALSE".to_vec()]),
         );
     }
 }

@@ -22,6 +22,13 @@ pub fn deserialize_attribute_value(
     let parse_photo = |value: &String| -> Result<JpegPhoto> {
         JpegPhoto::try_from(value.as_str()).context("Provided image is not a valid JPEG")
     };
+    let parse_bool = |value: &String| -> Result<bool> {
+        match value.to_ascii_lowercase().as_str() {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => bail!("Invalid boolean value {value}"),
+        }
+    };
     Ok(match (typ, is_list) {
         (AttributeType::String, false) => value[0].clone().into(),
         (AttributeType::String, true) => value.to_vec().into(),
@@ -37,5 +44,37 @@ pub fn deserialize_attribute_value(
         (AttributeType::JpegPhoto, true) => {
             (value.iter().map(parse_photo).collect::<Result<Vec<_>>>()?).into()
         }
+        (AttributeType::Boolean, false) => (parse_bool(&value[0])?).into(),
+        (AttributeType::Boolean, true) => {
+            (value.iter().map(parse_bool).collect::<Result<Vec<_>>>()?).into()
+        }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Cardinality;
+
+    #[test]
+    fn deserialize_boolean_accepts_true_and_false_in_any_case() {
+        for (raw, expected) in [("true", true), ("TRUE", true), ("False", false)] {
+            assert_eq!(
+                deserialize_attribute_value(&[raw.to_owned()], AttributeType::Boolean, false)
+                    .unwrap(),
+                AttributeValue::Boolean(Cardinality::Singleton(expected)),
+            );
+        }
+    }
+
+    #[test]
+    fn deserialize_boolean_rejects_other_values() {
+        for raw in ["1", "0", "yes", ""] {
+            assert!(
+                deserialize_attribute_value(&[raw.to_owned()], AttributeType::Boolean, false)
+                    .is_err(),
+                "{raw:?} should not parse as a boolean",
+            );
+        }
+    }
 }

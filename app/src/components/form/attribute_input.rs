@@ -1,5 +1,7 @@
 use crate::{
-    components::form::{date_input::DateTimeInput, file_input::JpegFileInput},
+    components::form::{
+        boolean_input::BooleanInput, date_input::DateTimeInput, file_input::JpegFileInput,
+    },
     infra::{schema::AttributeType, tooltip::Tooltip},
 };
 use web_sys::Element;
@@ -29,6 +31,11 @@ fn attribute_input(props: &AttributeInputProps) -> Html {
         AttributeType::JpegPhoto => {
             return html! {
                 <JpegFileInput name={props.name.clone()} value={props.value.clone()} />
+            };
+        }
+        AttributeType::Boolean => {
+            return html! {
+                <BooleanInput name={props.name.clone()} value={props.value.clone()} />
             };
         }
     };

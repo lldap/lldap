@@ -12,6 +12,7 @@ pub struct AttributeValue {
     /// Integers (signed 64 bits) are represented as strings.
     /// Dates are represented as strings in RFC3339 format, e.g. "2019-10-12T07:20:50.52Z".
     /// JpegPhotos are represented as base64 encoded strings. They must be valid JPEGs.
+    /// Booleans are represented as "true" or "false".
     pub value: Vec<String>,
 }
 

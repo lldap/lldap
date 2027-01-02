@@ -226,7 +226,7 @@ mod tests {
     use crate::sql_backend_handler::tests::*;
     use lldap_domain::requests::UpdateUserRequest;
     use lldap_domain::schema::AttributeList;
-    use lldap_domain::types::{Attribute, AttributeType};
+    use lldap_domain::types::{Attribute, AttributeType, UserId};
     use lldap_domain_handlers::handler::{UserBackendHandler, UserRequestFilter};
     use pretty_assertions::assert_eq;
 
@@ -471,6 +471,57 @@ mod tests {
             is_visible: true,
             is_editable: false,
         }
+    }
+
+    #[tokio::test]
+    async fn test_boolean_attribute_roundtrip_and_filter() {
+        let fixture = TestFixture::new().await;
+        fixture
+            .handler
+            .add_user_attribute(attribute_request("active", AttributeType::Boolean))
+            .await
+            .unwrap();
+        fixture
+            .handler
+            .update_user(UpdateUserRequest {
+                user_id: UserId::new("bob"),
+                insert_attributes: vec![Attribute {
+                    name: "active".into(),
+                    value: true.into(),
+                }],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let user = fixture
+            .handler
+            .get_user_details(&UserId::new("bob"))
+            .await
+            .unwrap();
+        assert!(user.attributes.contains(&Attribute {
+            name: "active".into(),
+            value: true.into(),
+        }));
+
+        let users = get_user_names(
+            &fixture.handler,
+            Some(UserRequestFilter::AttributeEquality(
+                AttributeName::from("active"),
+                true.into(),
+            )),
+        )
+        .await;
+        assert_eq!(users, vec!["bob"]);
+        let users = get_user_names(
+            &fixture.handler,
+            Some(UserRequestFilter::AttributeEquality(
+                AttributeName::from("active"),
+                false.into(),
+            )),
+        )
+        .await;
+        assert!(users.is_empty());
     }
 
     #[tokio::test]

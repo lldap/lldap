@@ -125,6 +125,10 @@ pub fn serialize_attribute_to_graphql(attribute_value: &DomainAttributeValue) ->
         DomainAttributeValue::JpegPhoto(Cardinality::Unbounded(l)) => {
             l.iter().map(String::from).collect()
         }
+        DomainAttributeValue::Boolean(Cardinality::Singleton(b)) => vec![b.to_string()],
+        DomainAttributeValue::Boolean(Cardinality::Unbounded(l)) => {
+            l.iter().map(|b| b.to_string()).collect()
+        }
     }
 }
 
@@ -263,5 +267,26 @@ impl<Handler: BackendHandler> AttributeValue<Handler> {
             })
             .for_each(|value| all_attributes.push(value));
         all_attributes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serialize_boolean_attribute_to_graphql() {
+        assert_eq!(
+            serialize_attribute_to_graphql(&DomainAttributeValue::Boolean(Cardinality::Singleton(
+                true
+            ))),
+            vec!["true".to_owned()],
+        );
+        assert_eq!(
+            serialize_attribute_to_graphql(&DomainAttributeValue::Boolean(Cardinality::Unbounded(
+                vec![true, false]
+            ))),
+            vec!["true".to_owned(), "false".to_owned()],
+        );
     }
 }
